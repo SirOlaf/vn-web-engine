@@ -128,7 +128,7 @@ function stopped(error?: unknown): void {
   element('welcome').hidden = false;
   const message =
     error === undefined
-      ? 'The scenario ended.'
+      ? 'The game was closed.'
       : `The game stopped: ${error instanceof Error ? error.message : error}`;
   element('prompt').textContent = message;
   report(message);
@@ -137,8 +137,12 @@ function stopped(error?: unknown): void {
 }
 
 function storage(store: IndexedDbStore): HimorogiSaveStorage {
+  // A snapshot copies every save, so reads that come together share one.
+  let snapshot: Promise<Map<string, Uint8Array>> | null = null;
+  const records = (): Promise<Map<string, Uint8Array>> =>
+    (snapshot ??= store.snapshot().finally(() => (snapshot = null)));
   return {
-    read: async (name) => (await store.snapshot()).get(name) ?? null,
+    read: async (name) => (await records()).get(name) ?? null,
     write: (name, bytes) => store.update((records) => void records.set(name, bytes)),
   };
 }
@@ -149,6 +153,13 @@ function run({files, revision, saves}: Installation): void {
     revision,
     saves: storage(saves),
     document,
+    display: {
+      get fullScreen() {
+        return displayHost.isExpanded;
+      },
+      setFullScreen: (on) => displayHost.setFullscreen(on),
+      setStretch: (on) => displayHost.setScaling(on ? 'stretch' : 'fit'),
+    },
     notice: report,
     diagnostic: (message) => console.warn(`[Himorogi] ${message}`),
     exit: stopped,

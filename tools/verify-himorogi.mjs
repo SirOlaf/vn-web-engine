@@ -1,12 +1,13 @@
 /**
  * Checks a Himorogi installation without displaying anything: every archive entry is decoded
  * and recognized, every script is parsed, and the scenario is played from start.s to its end
- * in a host without output, taking each choice in turn.
+ * in a host without output, taking each choice in turn. Saves are written along the way and
+ * restored in another game, as are the saves of the original found in its save folder.
  *
- *   npm run verify:himorogi -- "/path/to/game" [first option for every choice, default 0]
+ *   npm run verify:himorogi -- "/path/to/game" [options to take, in turn, default 0]
  */
 import {openAsBlob} from 'node:fs';
-import {readdir} from 'node:fs/promises';
+import {readdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {BlobSource} from '../dist/core/source.js';
 import {HimorogiConfig} from '../dist/engines/himorogi/config.js';
@@ -14,6 +15,12 @@ import {HimorogiFiles, himorogiPathKey} from '../dist/engines/himorogi/files.js'
 import {identifyHimorogi} from '../dist/engines/himorogi/revision.js';
 import {AREAS} from '../dist/engines/himorogi/runtime/choice.js';
 import {FRAME_RATE, HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {
+  decodeSave,
+  encodeSave,
+  QUICK_SLOT,
+  saveFileName,
+} from '../dist/engines/himorogi/save-data.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
 
@@ -65,55 +72,167 @@ const has = (path) => {
   return found;
 };
 const files = new HimorogiFiles((path) => sources.get(path));
-let ended = false,
-  choices = 0,
-  now = 0,
-  frames = 0;
-const game = new HimorogiGame(
-  {
-    canvas: {fill() {}, draw() {}, capture() {}, drawCaptured() {}},
-    loadImage: async (path) => (has(path) ? {width: 1280, height: 720} : null),
-    prefetchImage() {},
-    readScript: async (name) => (visited.push(name), files.read(`script/${name}`)),
-    createTextLayer: (width, height) => ({width, height, clear() {}, add() {}}),
-    playSound: (path) => (has(path), {setVolume() {}, ended: () => true, stop() {}}),
-    playMovie: async (path) => Boolean(has(path)),
-    saveConfig() {},
-    unavailable() {},
-    diagnostic() {},
-    ended: () => (ended = true),
-    random: Math.random,
-  },
-  revision,
-  new HimorogiConfig(),
-);
-await game.start();
+const sizes = new Map();
+/** The size in the header of a PNG or BMP picture. */
+async function pictureSize(path) {
+  let size = sizes.get(path);
+  if (!size) {
+    const header = Buffer.from(await (await files.open(path)).read(0, 26));
+    size = path.toLowerCase().endsWith('.png')
+      ? {width: header.readUInt32BE(16), height: header.readUInt32BE(20)}
+      : {width: header.readInt32LE(18), height: Math.abs(header.readInt32LE(22))};
+    sizes.set(path, size);
+  }
+  return size;
+}
+/** A game without output, whose saves stay in `saves`. */
+function createGame(saves, onScript = () => {}) {
+  return new HimorogiGame(
+    {
+      canvas: {
+        fill() {},
+        draw() {},
+        capture() {},
+        drawCaptured() {},
+        thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4),
+      },
+      display: {fullScreen: false, setFullScreen() {}, setStretch() {}},
+      loadImage: async (path) => (has(path) ? pictureSize(path) : null),
+      decodeImage: async () => ({width: 142, height: 80}),
+      prefetchImage() {},
+      readScript: async (name) => (onScript(name), files.read(`script/${name}`)),
+      createTextLayer: (width, height) => ({width, height, clear() {}, add() {}}),
+      playSound: (path) => (has(path), {setVolume() {}, ended: () => true, stop() {}}),
+      playMovie: async (path) => Boolean(has(path)),
+      saveConfig() {},
+      readSave: async (name) => saves.get(name) ?? null,
+      writeSave: async (name, bytes) => void saves.set(name, bytes),
+      localTime: () => new Date(2025, 0, 1),
+      notice: (message) => {
+        throw new Error(message);
+      },
+      diagnostic() {},
+      quit() {},
+      random: Math.random,
+    },
+    revision,
+    new HimorogiConfig(),
+  );
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** The middle of the window's button for quick saving. */
+const QUICK_SAVE = [934, 709];
+const QUICK_FILE = saveFileName(QUICK_SLOT);
+
+let now = 0;
+async function click(game, point) {
+  game.input.move(...point);
+  game.input.press('left');
+  game.frame((now += 1000 / FRAME_RATE));
+  game.input.clear();
+  while (game.snapshot().mode === 'loading') await settle();
+}
+/** Loads the quick save of `saves` in a new game and returns the save that game writes. */
+async function reload(saves) {
+  const copy = new Map(saves);
+  const game = createGame(copy);
+  await game.start();
+  game.config.skipEffects = true;
+  while (game.snapshot().screen !== 'title') {
+    game.frame((now += 1000 / FRAME_RATE));
+    await settle();
+  }
+  // The title is passed over: its own screens load saves the same way.
+  await game.restore(decodeSave(saves.get(QUICK_FILE)).state, 1);
+  game.frame((now += 1000 / FRAME_RATE));
+  copy.clear();
+  game.frame((now += 1000 / FRAME_RATE));
+  await click(game, QUICK_SAVE);
+  game.dispose();
+  return copy.get(QUICK_FILE);
+}
+
+// Saves of the original: their fields survive being read and written again.
+for (const name of await readdir(join(root, 'save')).catch(() => [])) {
+  if (!/^savedata\d\d\.dat$/i.test(name)) continue;
+  const bytes = new Uint8Array(await readFile(join(root, 'save', name)));
+  const save = decodeSave(bytes);
+  if (!save) {
+    failures++;
+    console.log(`${name}: not a save of this volume`);
+    continue;
+  }
+  const written = encodeSave(save.state, new Uint8ClampedArray(142 * 80 * 4));
+  const reloaded = await reload(new Map([[QUICK_FILE, bytes]]));
+  const same = Buffer.compare(withoutDate(reloaded), withoutDate(written)) === 0;
+  if (!same) failures++;
+  console.log(
+    `${name}: ${save.state.script} at ${save.state.position}, restored ${same ? 'exactly' : 'differently'}`,
+  );
+}
+function withoutDate(save) {
+  const block = Buffer.from(save.subarray(45494));
+  block.fill(0, 0x32924);
+  return block;
+}
+
+const saves = new Map();
+let choices = 0,
+  frames = 0,
+  reloads = 0;
+const game = createGame(saves, (name) => visited.push(name));
+await game.startScenario();
 /** The middle of an option. */
 const middle = ([left, top, right, bottom]) => [(left + right) >> 1, (top + bottom) >> 1];
 let messages = 0,
   last = -1,
-  choosing = false;
-while (!ended && visited.length < 500) {
+  choosing = false,
+  due = false;
+const ended = () => game.snapshot().screen !== null;
+while (!ended() && visited.length < 500) {
   const {mode, message} = game.snapshot();
-  if (mode === 'choice') {
-    if (!choosing) choices++;
-    game.input.move(...middle(AREAS[Number(option)]));
-    // The first option stands in for one the choice does not offer.
-    if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
-  }
+  const newChoice = mode === 'choice' && !choosing;
+  if (newChoice) choices++;
   choosing = mode === 'choice';
   if (message !== last) messages++;
+  // Now and then, and at every choice, the game is saved and restored by another one.
+  if (message !== last && messages % 20 === 0) due = true;
   last = message;
+  if ((due && mode === 'message') || newChoice) {
+    due = false;
+    while (mode === 'choice' && !game.mode.screen.ready) game.frame((now += 1000 / FRAME_RATE));
+    game.interfaceShown = true;
+    await click(game, QUICK_SAVE);
+    const saved = saves.get(QUICK_FILE);
+    if (saved) {
+      reloads++;
+      const again = await reload(saves);
+      if (!again || Buffer.compare(withoutDate(again), withoutDate(saved)) !== 0) {
+        failures++;
+        console.log(
+          `Save at ${game.snapshot().script}:${game.snapshot().position} is restored differently`,
+        );
+      }
+      saves.clear();
+    }
+    game.notice.started = null;
+  }
+  if (mode === 'choice') {
+    game.input.move(...middle(AREAS[Number(option[(choices - 1) % option.length])]));
+    // The first option stands in for one the choice does not offer.
+    if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
+  } else game.input.move(0, 0);
   if (mode !== 'script' && mode !== 'loading' && frames % 2) game.input.press('left');
   game.frame((now += 1000 / FRAME_RATE));
   game.input.release();
   frames++;
-  if (mode === 'loading') await new Promise((resolve) => setImmediate(resolve));
+  if (mode === 'loading') await settle();
 }
 console.log(
-  `Played ${visited.length} scripts, ${messages} messages and ${choices} choices in ${frames} frames; ended: ${ended}.`,
+  `Played ${visited.length} scripts, ${messages} messages and ${choices} choices in ${frames} frames; ended: ${ended()}.`,
 );
+console.log(`Saved and restored ${reloads} times.`);
 console.log(
   `Last script: ${visited.at(-1)}. Missing resources: ${[...missing].join(', ') || 'none'}.`,
 );
-if (failures || !ended) process.exitCode = 1;
+if (failures || !ended()) process.exitCode = 1;

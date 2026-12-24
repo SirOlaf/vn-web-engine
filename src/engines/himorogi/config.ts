@@ -11,7 +11,12 @@ const CLEAR_FLAGS = 331,
   READ = 2655,
   READ_COUNT = 0x10000,
   MOVIES = 68191,
+  SAVE_PAGE = 68256,
+  LAST_SAVE = 68260,
   FLAGS = 68264;
+/** Volumes stored for characters, and those the player can change. */
+const CHARACTER_VOLUMES = 44,
+  SHOWN_CHARACTERS = 10;
 
 /** The native configuration block, kept in its file layout (0x1006FD58). */
 export class HimorogiConfig {
@@ -34,14 +39,21 @@ export class HimorogiConfig {
 
   /** Defaults of 0x10008470. */
   private reset(): void {
-    const {view} = this;
-    view.setUint32(4, 50, true); // Text speed.
-    view.setUint32(8, 50, true); // Auto speed.
-    view.setUint32(12, 30, true); // BGM.
-    view.setUint32(16, 50, true); // Sound effects.
-    for (let offset = 20; offset < 200; offset += 4) view.setUint32(offset, 50, true); // Voices.
-    view.setUint32(200, 60, true); // Window opacity.
-    this.bytes[205] = 1; // Stop the voice when advancing.
+    this.resetSettings();
+    for (let i = 0; i < CHARACTER_VOLUMES; i++) this.setCharacterVolume(i, 50);
+    this.changed = false;
+  }
+  /** The button of the configuration screen, which keeps the display and the characters. */
+  resetSettings(): void {
+    this.skipUnread = this.skipEffects = this.skipMovies = this.movePointer = false;
+    this.stopVoice = true;
+    this.textSpeed = this.autoSpeed = this.effectVolume = this.allVoicesVolume = 50;
+    this.bgmVolume = 30;
+    this.windowOpacity = 60;
+    this.record(209, 0);
+  }
+  resetCharacterVolumes(): void {
+    for (let i = 0; i < SHOWN_CHARACTERS; i++) this.setCharacterVolume(i, 50);
   }
 
   private record(offset: number, value: number): void {
@@ -52,39 +64,116 @@ export class HimorogiConfig {
   private u32(offset: number): number {
     return this.view.getUint32(offset, true);
   }
+  private write(offset: number, value: number): void {
+    if (this.u32(offset) === value) return;
+    this.view.setUint32(offset, value, true);
+    this.changed = true;
+  }
+
+  get fullScreen(): boolean {
+    return this.bytes[0] !== 0;
+  }
+  set fullScreen(value: boolean) {
+    this.record(0, value ? 1 : 0);
+  }
   get skipUnread(): boolean {
     return this.bytes[3] !== 0;
+  }
+  set skipUnread(value: boolean) {
+    this.record(3, value ? 1 : 0);
   }
   get textSpeed(): number {
     return this.u32(4);
   }
+  set textSpeed(value: number) {
+    this.write(4, value);
+  }
   get autoSpeed(): number {
     return this.u32(8);
+  }
+  set autoSpeed(value: number) {
+    this.write(8, value);
   }
   get bgmVolume(): number {
     return this.u32(12);
   }
+  set bgmVolume(value: number) {
+    this.write(12, value);
+  }
   get effectVolume(): number {
     return this.u32(16);
   }
-  /** Volume of a character's voice, 0 to 100. */
+  set effectVolume(value: number) {
+    this.write(16, value);
+  }
+  get allVoicesVolume(): number {
+    return this.u32(20);
+  }
+  set allVoicesVolume(value: number) {
+    this.write(20, value);
+  }
+  /** Volume set for a character, 0 to 100. */
+  characterVolume(character: number): number {
+    return this.u32(24 + character * 4);
+  }
+  setCharacterVolume(character: number, volume: number): void {
+    this.write(24 + character * 4, volume);
+  }
+  /** Volume a character's voice plays with, 0 to 100. */
   voiceVolume(character: number): number {
-    return Math.trunc((this.u32(20) * this.u32(24 + character * 4)) / 100);
+    return Math.trunc((this.allVoicesVolume * this.characterVolume(character)) / 100);
   }
   get windowOpacity(): number {
     return this.u32(200);
   }
+  set windowOpacity(value: number) {
+    this.write(200, value);
+  }
+  /** Full screen ignores the proportions of the game. */
+  get stretch(): boolean {
+    return this.bytes[204] !== 0;
+  }
+  set stretch(value: boolean) {
+    this.record(204, value ? 1 : 0);
+  }
   get stopVoice(): boolean {
-    return this.bytes[205] === 1;
+    return this.bytes[205] !== 0;
+  }
+  set stopVoice(value: boolean) {
+    this.record(205, value ? 1 : 0);
+  }
+  get movePointer(): boolean {
+    return this.bytes[206] !== 0;
+  }
+  set movePointer(value: boolean) {
+    this.record(206, value ? 1 : 0);
   }
   get skipMovies(): boolean {
     return this.bytes[207] !== 0;
   }
+  set skipMovies(value: boolean) {
+    this.record(207, value ? 1 : 0);
+  }
   get skipEffects(): boolean {
     return this.bytes[208] !== 0;
   }
+  set skipEffects(value: boolean) {
+    this.record(208, value ? 1 : 0);
+  }
   get noShake(): boolean {
     return this.bytes[209] !== 0;
+  }
+  /** Page the save and load screens open on. */
+  get savePage(): number {
+    return this.u32(SAVE_PAGE);
+  }
+  /** The slot saved last, or -1. */
+  get lastSave(): number {
+    return this.u32(LAST_SAVE) - 1;
+  }
+  rememberSave(slot: number): void {
+    this.write(SAVE_PAGE, Math.trunc(slot / 10));
+    this.write(LAST_SAVE, slot + 1);
   }
 
   isRead(message: number): boolean {
@@ -114,8 +203,15 @@ export class HimorogiConfig {
   setExtra(group: number, entry: number): void {
     this.record(211 + group * 30 + entry, 1);
   }
+  flag(flag: number): boolean {
+    return this.bytes[FLAGS + flag] !== 0;
+  }
   setFlag(flag: number, value: number): void {
     this.record(FLAGS + flag, value);
+  }
+  /** How a picture was seen: 0 not at all, 1 as a background, 2 as a sprite. */
+  pictureSeen(index: number): number {
+    return this.bytes[CG_FLAGS + index]!;
   }
   /** Marks a picture seen, as a background (1) or as a sprite (2). */
   markPicture(index: number, how: 1 | 2): void {

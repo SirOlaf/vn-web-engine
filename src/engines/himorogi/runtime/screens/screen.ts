@@ -1,0 +1,222 @@
+import type {HimorogiConfig} from '../../config.js';
+import type {HimorogiRevision} from '../../revision.js';
+import type {SaveState} from '../../save-data.js';
+import type {HimorogiHost, HimorogiImage} from '../host.js';
+import type {HimorogiInput} from '../input.js';
+import {radians} from '../tween.js';
+
+/** Screens another screen or the message window can open. */
+export type ScreenName =
+  | 'save'
+  | 'load'
+  | 'configuration'
+  | 'backlog'
+  | 'exit'
+  | 'extras'
+  | 'graphics'
+  | 'music'
+  | 'voices'
+  | 'comics'
+  | 'endings';
+
+export type ScreenAction =
+  /** Returns to what is below. */
+  | {readonly kind: 'close'}
+  | {readonly kind: 'open'; readonly screen: ScreenName}
+  /** Crossfades to the title: to its menu, or to its opening with the music from the start. */
+  | {readonly kind: 'title'; readonly opening: boolean; readonly duration: number}
+  | {readonly kind: 'new-game'}
+  /**
+   * Restores a save below this screen, which then fades out by itself, or crossfades to it and
+   * removes the screen.
+   */
+  | {readonly kind: 'restore'; readonly state: SaveState; readonly crossfade?: number}
+  | {readonly kind: 'quit'};
+
+/** A screen above the scenario. While it is shown, the scenario below stands still. */
+export interface Screen {
+  readonly name: string;
+  update(now: number): ScreenAction | null;
+  draw(): void;
+  /** Another screen opened above this one. */
+  cover?(): void;
+}
+
+/** What screens may do to the game. */
+export interface ScreenContext {
+  readonly host: HimorogiHost;
+  readonly config: HimorogiConfig;
+  readonly revision: HimorogiRevision;
+  readonly input: HimorogiInput;
+  /** Stops the game until `work` is done. */
+  wait(work: Promise<void>): void;
+  /** Plays an interface sound from `se.iga`. */
+  play(name: string): void;
+  readonly music: {
+    /** `null` stops it. */
+    play(name: string | null): void;
+    fadeOut(duration: number): void;
+    refreshVolume(): void;
+  };
+  readonly voice: {
+    play(name: string, volume: number): void;
+    setVolume(volume: number): void;
+    ended(): boolean;
+    stop(): void;
+  };
+  /** Lets what is on the canvas fade out over what is drawn from now on. */
+  crossfade(duration: number): void;
+  /** A crossfade is still running. The player can end it. */
+  crossfading(): boolean;
+  readonly saves: ScreenSaves;
+}
+
+export interface ScreenSaves {
+  read(slot: number): Promise<Uint8Array | null>;
+  /** Saves the scenario as it was when the screen above it was opened. */
+  write(slot: number): Promise<void>;
+}
+
+export type Rect = readonly [left: number, top: number, right: number, bottom: number];
+
+/** Loads a picture a screen cannot do without. */
+export async function screenPicture(host: HimorogiHost, name: string): Promise<HimorogiImage> {
+  const image = await host.loadImage(`system/${name}`);
+  if (!image) throw new Error(`The picture system/${name} is missing.`);
+  return image;
+}
+
+/** Draws part of a picture in its own size. */
+export function blit(
+  {host}: Pick<ScreenContext, 'host'>,
+  image: HimorogiImage,
+  [x, y]: readonly [number, number, ...number[]],
+  width: number,
+  height: number,
+  sourceX: number,
+  sourceY: number,
+  alpha = 255,
+): void {
+  host.canvas.draw(image, x, y, width, height, sourceX, sourceY, width, height, alpha);
+}
+/** Draws a whole picture at a position. */
+export function blitWhole(
+  context: Pick<ScreenContext, 'host'>,
+  image: HimorogiImage,
+  x: number,
+  y: number,
+  alpha = 255,
+): void {
+  blit(context, image, [x, y], image.width, image.height, 0, 0, alpha);
+}
+
+/** Opacity of a button that lights up once after it was pressed. */
+export const flash = (progress: number): number =>
+  Math.trunc(Math.sin(radians(180 * progress)) * 255);
+
+/** A timed stage of a screen, which the player can end early. */
+export class Stage {
+  progress = 0;
+  private started: number | null = null;
+
+  constructor(
+    private readonly context: Pick<ScreenContext, 'config' | 'input'>,
+    private readonly duration: number,
+    private readonly hurry = true,
+  ) {}
+
+  /** Returns true once the stage is over. */
+  update(now: number): boolean {
+    this.started ??= now;
+    const {input, config} = this.context;
+    this.progress = Math.min(1, (now - this.started) / this.duration);
+    if (this.hurry && (input.left || input.control || config.skipEffects)) this.progress = 1;
+    if (this.progress < 1) return false;
+    input.clear();
+    return true;
+  }
+  /** Opacity that grows with the stage. */
+  get alpha(): number {
+    return Math.trunc(255 * this.progress);
+  }
+}
+
+/**
+ * The frame most screens share: a full picture fades in, the player uses it, the button that
+ * leaves it lights up, and it fades out again. Leaving for the title needs no fade, because the
+ * title takes over with a crossfade.
+ */
+export abstract class PageScreen implements Screen {
+  abstract readonly name: string;
+  /** Opacity of the page. */
+  protected alpha = 0;
+  /** Opacity of the button that was pressed to leave. */
+  protected flashAlpha = 0;
+  private phase: 'open' | 'active' | 'flash' | 'close' = 'open';
+  private stage: Stage;
+  private destination: 'close' | 'title' = 'close';
+
+  protected constructor(
+    protected readonly context: ScreenContext,
+    private readonly base: HimorogiImage,
+    fadeIn: number,
+    private readonly fadeOut: number,
+  ) {
+    this.stage = new Stage(context, fadeIn);
+  }
+
+  /** The player uses the page. */
+  protected abstract interact(now: number): ScreenAction | null;
+  protected abstract drawContents(): void;
+
+  protected leave(destination: 'close' | 'title'): null {
+    this.destination = destination;
+    this.phase = 'flash';
+    this.stage = new Stage(this.context, 500);
+    return null;
+  }
+  /** Fades out without a button lighting up. */
+  protected fadeAway(): void {
+    this.phase = 'close';
+    this.stage = new Stage(this.context, this.fadeOut);
+  }
+  protected get flashing(): boolean {
+    return this.phase === 'flash';
+  }
+
+  update(now: number): ScreenAction | null {
+    switch (this.phase) {
+      case 'open': {
+        const done = this.stage.update(now);
+        this.alpha = this.stage.alpha;
+        if (done) this.phase = 'active';
+        return null;
+      }
+      case 'active':
+        return this.interact(now);
+      case 'flash': {
+        const done = this.stage.update(now);
+        this.flashAlpha = flash(this.stage.progress);
+        if (!done) return null;
+        if (this.destination === 'title') return {kind: 'title', opening: false, duration: 1000};
+        this.fadeAway();
+        return null;
+      }
+      case 'close': {
+        const done = this.stage.update(now);
+        this.alpha = 255 - this.stage.alpha;
+        return done ? {kind: 'close'} : null;
+      }
+    }
+  }
+
+  draw(): void {
+    blitWhole(this.context, this.base, 0, 0, this.alpha);
+    this.drawContents();
+  }
+}
+
+/** Index of the area under the pointer, or -1. */
+export function hoveredArea(input: HimorogiInput, areas: readonly Rect[]): number {
+  return areas.findIndex((area) => input.inside(area));
+}

@@ -73,6 +73,8 @@ export class MessageWindow {
   private readonly ruby: HimorogiTextLayer;
   private readonly speaker: HimorogiTextLayer;
   private pageX = VERTICAL_START;
+  /** Messages on the page of vertical text. */
+  pageMessages = 0;
   private hovered: Button | null = null;
   private gaugeIndex = 0;
   private gaugeAnimation: {kind: number; started: number} | null = null;
@@ -88,7 +90,9 @@ export class MessageWindow {
     this.speaker = host.createTextLayer(640, 200);
   }
 
+  /** Loads the pictures once, and selects the normal window. */
   async load(): Promise<void> {
+    if (this.pictures) return this.select(0);
     const image = async (name: string): Promise<HimorogiImage> => {
       const loaded = await this.host.loadImage(`system/${name}.png`);
       if (!loaded) throw new Error(`The picture system/${name}.png is missing.`);
@@ -106,6 +110,13 @@ export class MessageWindow {
     ]);
     this.pictures = {frame, menu, notices, gauge, wait, select, flower};
   }
+  get windowStyle(): number {
+    return this.style;
+  }
+  /** `q_save_menu.png`, which also holds the quick-load question. */
+  get noticePicture(): HimorogiImage {
+    return this.pictures!.notices;
+  }
   /** Pictures the choice screen shares. */
   get choicePictures(): ChoicePictures {
     return this.pictures!;
@@ -119,10 +130,19 @@ export class MessageWindow {
     this.clearPage();
   }
 
+  /** Hides the window and forgets its text. */
+  reset(): void {
+    this.shown = false;
+    this.fade = null;
+    this.gaugeAnimation = null;
+    this.hovered = null;
+  }
+
   /** Opcode 4C: removes the text and starts a new page. */
   clearPage(): void {
     this.clearText();
     this.pageX = VERTICAL_START;
+    this.pageMessages = 0;
   }
   clearText(): void {
     this.text.clear();
@@ -131,7 +151,10 @@ export class MessageWindow {
   }
 
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
-    if (this.style) return new MessageLayout(message, true, this.pageX, 0);
+    if (this.style) {
+      this.pageMessages++;
+      return new MessageLayout(message, true, this.pageX, 0);
+    }
     this.clearText();
     this.writeName(name);
     return new MessageLayout(message, false);
@@ -152,13 +175,28 @@ export class MessageWindow {
     this.writeName(name);
     this.write(new MessageLayout(message, false).rest());
   }
+  /**
+   * Shows the messages of a loaded save again; returns the layout of the latest. The name is two
+   * pixels lower until the next message, as in the original (0x1002A650).
+   */
+  restore(messages: readonly Uint8Array[], name: Uint8Array): MessageLayout {
+    let layout = this.beginMessage(messages[0] ?? new Uint8Array(), new Uint8Array());
+    if (!this.style) this.writeName(name, 8);
+    this.write(layout.rest());
+    for (const message of messages.slice(1)) {
+      this.endMessage(layout);
+      layout = this.beginMessage(message, new Uint8Array());
+      this.write(layout.rest());
+    }
+    return layout;
+  }
   /** Vertical pages keep the text that was shown and continue in the next column. */
   endMessage(layout?: MessageLayout): void {
     if (this.style && layout) this.pageX = layout.x - LINE_PITCH;
     else this.clearText();
   }
-  private writeName(name: Uint8Array): void {
-    for (const glyph of layoutLine(name, 16, 6)) this.speaker.add(glyph, 0);
+  private writeName(name: Uint8Array, y = 6): void {
+    for (const glyph of layoutLine(name, 16, y)) this.speaker.add(glyph, 0);
   }
 
   /** Opcode 35: the gauge reacts to a choice. */
@@ -168,7 +206,14 @@ export class MessageWindow {
 
   update(
     input: HimorogiInput,
-    state: {voice: boolean; skip: boolean; auto: boolean; forward: boolean},
+    state: {
+      voice: boolean;
+      skip: boolean;
+      auto: boolean;
+      forward: boolean;
+      quickSave: boolean;
+      quickLoad: boolean;
+    },
   ): WindowCommand | null {
     this.hovered = BUTTONS.find(({area}) => input.inside(area)) ?? null;
     const {command} = this.hovered ?? {};
@@ -176,7 +221,9 @@ export class MessageWindow {
       (command === 'skip' && state.skip) ||
       (command === 'auto' && state.auto) ||
       (command === 'forward' && !state.forward) ||
-      (command === 'voice' && !state.voice)
+      (command === 'voice' && !state.voice) ||
+      (command === 'quick-save' && !state.quickSave) ||
+      (command === 'quick-load' && !state.quickLoad)
     )
       this.hovered = null;
     return this.hovered && input.left ? this.hovered.command : null;

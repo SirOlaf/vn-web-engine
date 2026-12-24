@@ -1,0 +1,210 @@
+import type {HimorogiImage} from '../host.js';
+import {GalleryScreen} from './gallery.js';
+import {
+  blit,
+  hoveredArea,
+  screenPicture,
+  Stage,
+  type Rect,
+  type ScreenAction,
+  type ScreenContext,
+} from './screen.js';
+
+const PER_PAGE = 10,
+  /** Variants of a picture. */
+  VARIANTS = 10;
+const PICTURE_AREAS = Array.from({length: PER_PAGE}, (_, i): Rect => {
+  const x = 231 * (i % 5) + 78,
+    y = 180 * Math.floor(i / 5) + 158;
+  return [x, y, x + 200, y + 120];
+});
+const pageArea = (page: number): Rect => [1110 + 25 * page, 599, 1130 + 25 * page, 619];
+const WIDTH = 1280,
+  HEIGHT = 720;
+/** Pixels a picture larger than the screen moves in a frame of scrolling. */
+const SCROLL_X = 12,
+  SCROLL_Y = 8,
+  SCROLL_MS = 300;
+
+/** Small pictures of a page, in grey and in colour for the one under the pointer. */
+interface Thumbnails {
+  readonly grey: HimorogiImage;
+  readonly color: HimorogiImage;
+}
+
+/** A picture shown in full. */
+interface View {
+  readonly index: number;
+  readonly variant: number;
+  readonly image: HimorogiImage;
+  scroll: number;
+  /** Until when a turn of the wheel keeps the picture moving. */
+  direction: number;
+  scrolling: number;
+}
+
+/** The pictures the player has seen (0x1002D6B0). */
+export class GraphicsScreen extends GalleryScreen {
+  readonly name = 'graphics';
+  private page = 0;
+  private hovered = -1;
+  private hoveredPage = -1;
+  private view: View | null = null;
+  /** The picture fades out after its last variant. */
+  private hiding: Stage | null = null;
+
+  private constructor(
+    context: ScreenContext,
+    base: HimorogiImage,
+    parts: HimorogiImage,
+    private thumbnails: Thumbnails,
+  ) {
+    super(context, base, parts, {title: [0, 162], close: [120, 162]});
+  }
+
+  private static async loadThumbnails(context: ScreenContext, page: number): Promise<Thumbnails> {
+    const name = `cg_thu_${`${page + 1}`.padStart(2, '0')}`;
+    const [grey, color] = await Promise.all([
+      screenPicture(context.host, `${name}m.png`),
+      screenPicture(context.host, `${name}c.png`),
+    ]);
+    return {grey, color};
+  }
+  static async load(context: ScreenContext): Promise<GraphicsScreen> {
+    const [base, parts, thumbnails] = await Promise.all([
+      screenPicture(context.host, 'view_cg.png'),
+      screenPicture(context.host, 'cg_p.png'),
+      this.loadThumbnails(context, 0),
+    ]);
+    return new GraphicsScreen(context, base, parts, thumbnails);
+  }
+
+  private get pictures(): readonly (readonly string[])[] {
+    return this.context.revision.pictures;
+  }
+  private get pages(): number {
+    return Math.ceil(this.pictures.length / PER_PAGE);
+  }
+  private isUnlocked(index: number): boolean {
+    const {config} = this.context;
+    return Array.from({length: VARIANTS}).some(
+      (_, i) => config.pictureSeen(index * VARIANTS + i) !== 0,
+    );
+  }
+
+  protected interact(now: number): ScreenAction | null {
+    const {context} = this;
+    const {input} = context;
+    if (this.view) {
+      this.updateView(this.view, now);
+      return null;
+    }
+    const first = PER_PAGE * this.page;
+    this.hovered = hoveredArea(input, PICTURE_AREAS);
+    if (first + this.hovered >= this.pictures.length) this.hovered = -1;
+    this.hoveredPage = Array.from({length: this.pages}).findIndex(
+      (_, i) => i !== this.page && input.inside(pageArea(i)),
+    );
+    if (this.updateExit() || !input.left) return null;
+    input.clear();
+    if (this.hovered >= 0 && this.isUnlocked(first + this.hovered)) {
+      context.play('sys_ok');
+      this.show(first + this.hovered, 0);
+    } else if (this.hoveredPage >= 0) {
+      context.play('sys_ok');
+      this.page = this.hoveredPage;
+      this.hovered = this.hoveredPage = -1;
+      context.wait(
+        GraphicsScreen.loadThumbnails(context, this.page).then((thumbnails) => {
+          this.thumbnails = thumbnails;
+        }),
+      );
+    }
+    return null;
+  }
+
+  /** Shows the next variant the player has seen, or closes the picture after the last. */
+  private show(index: number, from: number): void {
+    const {context} = this;
+    const {config, host} = context;
+    let variant = from;
+    while (variant < VARIANTS && !config.pictureSeen(index * VARIANTS + variant)) variant++;
+    const name = this.pictures[index]![variant];
+    if (!name) {
+      this.hiding = new Stage(context, 500);
+      return;
+    }
+    const folder = config.pictureSeen(index * VARIANTS + variant) === 1 ? 'bgimage' : 'fgimage';
+    context.wait(
+      host.loadImage(`${folder}/${name}`).then((image) => {
+        if (!image) throw new Error(`The picture ${folder}/${name} is missing.`);
+        context.crossfade(500);
+        this.view = {index, variant, image, scroll: 0, direction: 0, scrolling: 0};
+      }),
+    );
+  }
+
+  private updateView(view: View, now: number): void {
+    const {context} = this;
+    const {input} = context;
+    if (this.hiding) {
+      if (!this.hiding.update(now)) return;
+      this.hiding = this.view = null;
+      return;
+    }
+    if (context.crossfading()) return;
+    const {width, height} = view.image;
+    if (input.wheel) {
+      view.direction = -Math.sign(input.wheel);
+      view.scrolling = now + SCROLL_MS;
+      input.clear();
+    }
+    const room = width > WIDTH ? width - WIDTH : Math.max(0, height - HEIGHT);
+    if (now < view.scrolling) {
+      const step = width > WIDTH ? SCROLL_X : SCROLL_Y;
+      view.scroll = Math.min(room, Math.max(0, view.scroll + view.direction * step));
+    }
+    if (input.left) {
+      input.clear();
+      this.show(view.index, view.variant + 1);
+    } else if (input.right) {
+      input.clear();
+      this.hiding = new Stage(context, 500);
+    }
+  }
+
+  protected drawContents(): void {
+    const {context, parts, alpha} = this;
+    const first = PER_PAGE * this.page;
+    PICTURE_AREAS.slice(0, this.pictures.length - first).forEach((area, i) => {
+      const [x, y] = area;
+      blit(context, parts, [x - 8, y - 8], 216, 136, 0, 0, alpha);
+      if (!this.isUnlocked(first + i)) return;
+      const {color, grey} = this.thumbnails;
+      const picture = i === this.hovered ? color : grey;
+      blit(context, picture, area, 200, 120, 200 * (i % 5), 120 * Math.floor(i / 5), alpha);
+    });
+    if (this.hoveredPage >= 0)
+      blit(context, parts, pageArea(this.hoveredPage), 20, 20, 25 * this.hoveredPage, 140, alpha);
+    blit(context, parts, pageArea(this.page), 20, 20, 25 * this.page, 140, alpha);
+    this.drawExit();
+    if (this.view) this.drawView(this.view, 255 - (this.hiding?.alpha ?? 0));
+  }
+
+  private drawView({image, scroll}: View, alpha: number): void {
+    const {canvas} = this.context.host;
+    const width = Math.min(WIDTH, image.width),
+      height = Math.min(HEIGHT, image.height);
+    if (width < WIDTH || height < HEIGHT) canvas.fill(0, alpha);
+    blit(
+      this.context,
+      image,
+      [Math.trunc((WIDTH - width) / 2), Math.trunc((HEIGHT - height) / 2)],
+      width,
+      height,
+      image.width > WIDTH ? scroll : 0,
+      image.width > WIDTH ? 0 : scroll,
+      alpha,
+    );
+  }
+}

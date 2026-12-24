@@ -249,8 +249,8 @@ evidence for them.
 ### Unused or without effect
 
 `3A` stores nothing. `36` sets persistent flag `u8@2` to `u8@3`; flag 0 reveals the hidden ninth
-character on the voice settings screen. `B8` sets `scene+446`,
-which is saved; its reader is Open. Handlers with no occurrences in any volume include
+character on the voice settings screen. `B8` sets the chapter `u8@3` (`scene+446`), the row of
+`system/chapter.png` that a save slot shows. Handlers with no occurrences in any volume include
 `33 48 59..5B 62..64 66..6B 6E 78 79 7B..7D 81 84 AE..B1 B5 B7 B9`. Among them, `B1` drives a
 15 KB animation routine with 36 cases at `0x10025230`, which needs no implementation for these
 games.
@@ -363,6 +363,38 @@ stops at unread messages unless the player allows skipping them.
 
 The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255. These values are from Printemps only.
 
+## Screens
+
+These are from Printemps. The files in `src/engines/himorogi/runtime/screens/` hold the areas, picture
+offsets and durations of each screen, and name its handler. The pictures were compared with the
+original's (**Checked**).
+
+| Screen                    | Handler      | Pictures                                  |
+| ------------------------- | ------------ | ----------------------------------------- |
+| Backlog                   | `0x10001300` | three messages at a time, with the voices |
+| Settings                  | `0x10005AE0` | `config_p.png`                            |
+| Volumes of the characters | `0x10007B70` | above the settings                        |
+| Exit                      | `0x10008800` | title, end the game, or cancel            |
+| Quick load                | `0x1002AEA0` | `q_save_menu.png`                         |
+| Extras                    | `0x1002F930` | five entries                              |
+| Pictures                  | `0x1002D6B0` | ten on a page, with their variants        |
+| Comics                    | `0x10030CF0` | four panels each                          |
+| Endings                   | `0x1002F040` | names of the endings reached              |
+| Music                     | `0x10031F40` | 19 tracks                                 |
+
+The game starts with three logos of 3 s fade and 3 s hold each, then black for 2 s and a 3 s
+crossfade to the title. Once clear flag 1 is set, a fourth picture precedes the title, which appears
+from white in 5 s with other music. The end of the scenario leads to the title, or to these logos
+when that flag is set.
+
+The title opens the extras once clear flag 1 is set. In them, pictures and endings are always open,
+music needs flag 7, voices need every picture to have been seen, and comics need flags 1 to 7.
+
+The backlog keeps 250 lines, including those of `3F`. A chosen option is added between two `※`.
+
+A click, Control or the setting that skips effects ends any fade of a screen. Interface sounds are
+`sys_ok`, `sys_cancel`, `sys_check`, `sys_default` and `sys_title` in `se.iga`.
+
 ## Audio
 
 Volume `v` from 0 to 100 is `max(-10000, 2000 * log10(v / 100))` hundredths of a decibel.
@@ -380,34 +412,49 @@ field gives the block's position. Slot 0 is the quick save.
 | Hiver        | 486,468    |
 
 The block is a snapshot, so loading does not replay the script. Offsets for Printemps, with
-rows marked * **Checked** against a native save. The other fields read were empty in it:
+rows marked * **Checked** against a native save. The other fields read were empty in it. A save
+written from this table loads in the original (**Checked**):
 
-| Offset      | Type           | Content                                |
-| ----------- | -------------- | -------------------------------------- |
-| `0x00000` * | u32            | script position                        |
-| `0x00004` * | u8             | mode to resume                         |
-| `0x00005` * | char[256]      | background                             |
-| `0x00105` * | char[10][256]  | sprites                                |
-| `0x00B05`   | char[256]      | face                                   |
-| `0x00C05` * | char[128]      | script name                            |
-| `0x00C85`   | char[256]      | last message                           |
-| `0x00D85`   | char[128]      | speaker                                |
-| `0x00E08` * | s32[256]       | variables                              |
-| `0x01208`   | u8             | window number                          |
-| `0x0120A` * | s16[10]        | sprite centre x                        |
-| `0x0121E`   | s16[10]        | sprite y                               |
-| `0x01232` * | s8[10]         | sprite scale                           |
-| `0x014D4` * | u32            | backlog length                         |
-| `0x014D8`   | char[256][256] | backlog text                           |
-| `0x114D8`   | char[256][256] | backlog names                          |
-| `0x214D8`   | char[256][256] | backlog voices                         |
-| `0x314E1` * | char[256]      | BGM                                    |
-| `0x315E1`   | char[2][256]   | sound effects                          |
-| `0x3270A`   | char[4][128]   | choice options                         |
-| `0x3290C`   | u32[4]         | choice targets                         |
-| `0x32924` * | u16[6]         | year, month, day, hour, minute, second |
+| Offset      | Type           | Content                                                             |
+| ----------- | -------------- | ------------------------------------------------------------------- |
+| `0x00000` * | u32            | script position                                                     |
+| `0x00004` * | u8             | mode to resume                                                      |
+| `0x00005` * | char[256]      | background                                                          |
+| `0x00105` * | char[10][256]  | sprites                                                             |
+| `0x00B05`   | char[256]      | face                                                                |
+| `0x00C05` * | char[128]      | script name                                                         |
+| `0x00C85`   | char[256]      | last message                                                        |
+| `0x00D85`   | char[128]      | speaker                                                             |
+| `0x00E08` * | s32[256]       | variables                                                           |
+| `0x01208`   | u8             | window number                                                       |
+| `0x0120A` * | s16[10]        | sprite centre x                                                     |
+| `0x0121E`   | s16[10]        | sprite y                                                            |
+| `0x01232` * | s8[10]         | sprite scale                                                        |
+| `0x0123C` * | s32[8][10]     | sprite areas: x, y, width and height on screen, then of the picture |
+| `0x014D4` * | u32            | backlog length                                                      |
+| `0x014D8`   | char[256][256] | backlog text                                                        |
+| `0x114D8`   | char[256][256] | backlog names                                                       |
+| `0x214D8`   | char[256][256] | backlog voices                                                      |
+| `0x314DE`   | u8             | background is a solid colour                                        |
+| `0x314DF` * | u8             | chapter, set by `B8`                                                |
+| `0x314E1` * | char[256]      | BGM                                                                 |
+| `0x315E1`   | char[2][256]   | sound effects                                                       |
+| `0x32704`   | u32            | messages on the vertical page                                       |
+| `0x32708`   | u8[2]          | 2, 1 during a choice                                                |
+| `0x3270A`   | char[4][128]   | choice options                                                      |
+| `0x3290C`   | u32[4]         | choice targets                                                      |
+| `0x3291C`   | u8             | choice number                                                       |
+| `0x3291D`   | u8             | number of options                                                   |
+| `0x3291E` * | u8             | message window shown                                                |
+| `0x32924` * | u16[6]         | year, month, day, hour, minute, second                              |
 
-`0x100176E0` writes the block and `0x10017ED0` restores it; they name the remaining fields.
+The thumbnail is a 142x80 bitmap with 32 bits per pixel, bottom row first. Strings are copied without
+clearing what is behind them, so a native save contains remains of longer ones.
+
+`0x100176E0` writes the block and `0x10017ED0` restores it. Saves are only made in modes 3 and 7: the
+position is the record after the message, or the `1C` record of the choice. The message number, the
+solid colour and the loop flag of channel 1 are not in the file.
+
 From Été the name fields shrink to 128 bytes, so each volume needs its own layout.
 
 `save/config.dat` is 68,308 bytes in every volume. For Printemps:
@@ -420,6 +467,7 @@ From Été the name fields shrink to 128 bytes, so each volume needs its own lay
 | 12, 16, 20 | u32        | BGM, sound effect and voice volume                           |
 | 24         | u32[9]     | character volumes: `suo may rik ich rin ner yuz dar`, others |
 | 200        | u32        | window opacity, percent                                      |
+| 204        | u8         | aspect ratio in full screen: 0 keeps it, 1 stretches         |
 | 205        | u8         | stop the voice when advancing                                |
 | 206        | u8         | move the pointer to default buttons                          |
 | 207        | u8         | skip movies                                                  |
@@ -429,6 +477,8 @@ From Été the name fields shrink to 128 bytes, so each volume needs its own lay
 | 351        | u8[45][10] | CG flags: 1 as a background, 2 as a sprite                   |
 | 1631       | u8[][4]    | choice options taken                                         |
 | 2655       | u8[]       | read flags, by message number                                |
+| 68256      | u32        | page of the save and load screens                            |
+| 68260      | u32        | slot saved last, plus one                                    |
 | 68264      | u8[]       | flags set by `36`                                            |
 
 ## Differences between volumes
@@ -458,9 +508,8 @@ Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical
 
 ## Open questions
 
-- The visible meaning of the second scene flag (`scene+459`, `scene+460`), and of `B8`.
+- The visible meaning of the second scene flag (`scene+459`, `scene+460`).
 - The exact behaviour of easing 0 and the shake styles beside the running game.
 - Hiver's investigation handlers and the notebook, which need their own analysis.
-- Menu and extras screens. Their image names identify them, but layouts and timing are
-  unmapped.
+- The menu and extras screens of Été, Automne and Hiver.
 - Save layouts of Été, Automne and Hiver. No native save was available to check.

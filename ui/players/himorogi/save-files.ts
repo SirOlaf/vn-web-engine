@@ -6,7 +6,7 @@ import {
   type HimorogiActiveGame,
 } from '../../player/himorogi-library.js';
 
-/** The configuration file of the Himorogi title open in the player. */
+/** The configuration and the saves of the Himorogi title open in the player. */
 export function himorogiSaveFiles(game: HimorogiActiveGame | null): SaveFilesAdapter {
   return {
     accept: '.dat',

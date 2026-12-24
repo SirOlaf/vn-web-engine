@@ -25,6 +25,17 @@ export interface HimorogiRevision {
   /** Gallery pictures: up to ten variants of each (0x1006E160). */
   readonly pictures: readonly (readonly string[])[];
   readonly credits: HimorogiCredits;
+  /** Pictures shown before the title, at first and once a route is cleared. */
+  readonly startup: {readonly first: readonly string[]; readonly cleared: readonly string[]};
+  readonly titleMusic: {readonly first: string; readonly cleared: string};
+  /** Tracks of the music room, in the order of its page. */
+  readonly tracks: readonly string[];
+  /** A voice line of every character in the configuration (0x1006E128). */
+  readonly samples: readonly string[];
+  /** Line of the ninth character once its name is known. */
+  readonly hiddenSample: string;
+  /** Comments of the cast in the extras (0x1006DCF8). */
+  readonly comments: readonly string[];
 }
 
 const PRINTEMPS_PICTURES: readonly (readonly string[])[] = [
@@ -92,6 +103,55 @@ const REVISIONS: Readonly<Record<string, HimorogiRevision>> = {
     pictures: PRINTEMPS_PICTURES,
     movies: {1: 'video/op.mpg', 2: 'video/uro_op2.mpg'},
     credits: {pages: 16, pagesPerBackground: 5, backgrounds: 3, music: 'eds'},
+    startup: {
+      first: ['logo1.bmp', 'logo2.bmp', 'caution01.bmp'],
+      cleared: ['logo3.bmp', 'logo4.bmp', 'caution03.bmp', 'caution04.bmp'],
+    },
+    titleMusic: {first: 'bgm14', cleared: 'bgm15'},
+    tracks: [
+      'bgm01',
+      'bgm01a',
+      'bgm02',
+      'bgm02a',
+      'bgm03',
+      'bgm04',
+      'bgm05',
+      'bgm06',
+      'bgm07',
+      'bgm08',
+      'bgm09',
+      'bgm10',
+      'bgm11',
+      'bgm12',
+      'bgm13',
+      'bgm14',
+      'bgm15',
+      'ops',
+      'eds',
+    ],
+    samples: [
+      'suo2815',
+      'may1087',
+      'rik1157',
+      'ich0603',
+      'rin0400',
+      'ner0290',
+      'yuz0319',
+      'dal0252',
+      'eri0420',
+      'etc0001',
+    ],
+    hiddenSample: 'eri0419',
+    comments: [
+      'c01nk99',
+      'c02or99',
+      'c03ay99',
+      'c04nj99',
+      'c05ny99',
+      'c06mk99',
+      'c07sa99',
+      'c08tm99',
+    ],
   },
 };
 

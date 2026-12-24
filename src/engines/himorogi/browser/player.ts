@@ -11,7 +11,7 @@ import {CONFIG_FILE, HimorogiConfig} from '../config.js';
 import type {HimorogiFiles} from '../files.js';
 import type {HimorogiRevision} from '../revision.js';
 import {FRAME_RATE, HimorogiGame} from '../runtime/game.js';
-import type {HimorogiHost, HimorogiSound} from '../runtime/host.js';
+import type {HimorogiDisplay, HimorogiHost, HimorogiSound} from '../runtime/host.js';
 import {BrowserCanvas, BrowserPicture, BrowserTextLayer} from './canvas.js';
 
 const WIDTH = 1280,
@@ -19,7 +19,7 @@ const WIDTH = 1280,
 const FRAME_MS = 1000 / FRAME_RATE;
 /** Decoded pictures kept for reuse; a full scene uses up to a dozen. */
 const PICTURE_CACHE = 48;
-const FACE = 'ＭＳ 明朝';
+const FACES = {mincho: 'ＭＳ 明朝', gothic: 'ＭＳ ゴシック'} as const;
 
 /** Frees a decoded picture now rather than when it is collected. */
 function closePicture(picture: BrowserPicture | null): void {
@@ -37,10 +37,11 @@ export interface HimorogiBrowserPlayerOptions {
   readonly revision: HimorogiRevision;
   readonly saves: HimorogiSaveStorage;
   readonly document: Document;
+  readonly display: HimorogiDisplay;
   /** Tells the player about something without stopping the game. */
   notice(message: string): void;
   diagnostic(message: string): void;
-  /** The scenario ended (`error` unset) or the game stopped with an error. */
+  /** The player ended the game (`error` unset) or the game stopped with an error. */
   exit(error?: unknown): void;
 }
 
@@ -146,23 +147,31 @@ export class HimorogiBrowserPlayer {
 
   private host(): HimorogiHost {
     const {document, files} = this.options;
-    const rasterizer = new CanvasGlyphRasterizer(document, [FACE]);
+    const rasterizers = {
+      mincho: new CanvasGlyphRasterizer(document, [FACES.mincho]),
+      gothic: new CanvasGlyphRasterizer(document, [FACES.gothic]),
+    };
     return {
       canvas: this.frame,
+      display: this.options.display,
       loadImage: (path) => this.picture(path),
+      decodeImage: (bytes) => this.decodeBitmap(bytes, 'image/bmp'),
       prefetchImage: (path) => void this.picture(path).catch(() => undefined),
       readScript: (name) => files.read(`script/${name}`),
-      createTextLayer: (width, height) => new BrowserTextLayer(document, rasterizer, width, height),
+      createTextLayer: (width, height, face = 'mincho') =>
+        new BrowserTextLayer(document, rasterizers[face], width, height),
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),
       playMovie: (path, skippable) => this.playMovie(path, skippable),
       saveConfig: (bytes) =>
         void this.options.saves.write(CONFIG_FILE, bytes.slice()).catch((error: unknown) => {
           this.options.notice(error instanceof Error ? error.message : String(error));
         }),
-      unavailable: (command) =>
-        this.options.notice(`The ${command.replace('-', ' ')} screen is not available yet.`),
+      readSave: (name) => this.options.saves.read(name),
+      writeSave: (name, bytes) => this.options.saves.write(name, bytes),
+      localTime: () => new Date(),
+      notice: (message) => this.options.notice(message),
       diagnostic: (message) => this.options.diagnostic(message),
-      ended: () => this.stop(),
+      quit: () => this.stop(),
       random: () => Math.random(),
     };
   }
@@ -187,6 +196,9 @@ export class HimorogiBrowserPlayer {
     const bytes = await this.options.files.read(path);
     if (!bytes) return null;
     const type = path.endsWith('.png') ? 'image/png' : 'image/bmp';
+    return this.decodeBitmap(bytes, type);
+  }
+  private async decodeBitmap(bytes: Uint8Array, type: string): Promise<BrowserPicture> {
     const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], {type}), {
       colorSpaceConversion: 'none',
     });

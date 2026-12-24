@@ -88,6 +88,15 @@ export class BrowserCanvas implements HimorogiCanvas {
   capture(): void {
     this.capturedContext.drawImage(this.element, 0, 0);
   }
+  thumbnail(width: number, height: number): Uint8ClampedArray {
+    const small = this.element.ownerDocument.createElement('canvas');
+    small.width = width;
+    small.height = height;
+    const context = context2d(small, false);
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(this.element, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height).data;
+  }
   drawCaptured(alpha: number): void {
     this.context.globalAlpha = alpha / 255;
     this.context.drawImage(this.captured, 0, 0);

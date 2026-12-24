@@ -4,6 +4,13 @@ import {BlobSource} from '../dist/core/source.js';
 import {ByteView} from '../dist/core/binary.js';
 import {HimorogiConfig, CONFIG_SIZE} from '../dist/engines/himorogi/config.js';
 import {himorogiSelectedPath} from '../dist/engines/himorogi/installation-markers.js';
+import {
+  decodeSave,
+  encodeSave,
+  isSave,
+  THUMBNAIL_HEIGHT,
+  THUMBNAIL_WIDTH,
+} from '../dist/engines/himorogi/save-data.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
 import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
 import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
@@ -239,14 +246,23 @@ const REVISION = {
   movies: {1: 'video/op.mpg'},
   pictures: [['bg.bmp']],
   credits: {pages: 16, pagesPerBackground: 5, backgrounds: 3, music: 'eds'},
+  startup: {first: ['logo1.bmp', 'logo2.bmp'], cleared: ['logo3.bmp']},
+  titleMusic: {first: 'bgm14', cleared: 'bgm15'},
+  tracks: ['bgm01', 'bgm14', 'bgm15'],
+  samples: Array.from({length: 10}, (_, i) => `sample${i}`),
+  hiddenSample: 'hidden',
+  comments: Array.from({length: 8}, (_, i) => `comment${i}`),
 };
 
 /** Runs scripts in a host without output. `step` advances native frames. */
-async function play(scripts, {movie = true, config = new HimorogiConfig()} = {}) {
+async function play(
+  scripts,
+  {movie = true, config = new HimorogiConfig(), saves = new Map(), opening = false} = {},
+) {
   const log = [],
     drawn = [],
     layers = [];
-  let ended = false;
+  let quit = false;
   const layer = (width, height) => {
     const made = {
       width,
@@ -264,7 +280,14 @@ async function play(scripts, {movie = true, config = new HimorogiConfig()} = {})
       draw: (image, ...rest) => drawn.push([image.path, rest[8] ?? 255]),
       capture: () => log.push('capture'),
       drawCaptured: (alpha) => drawn.push(['captured', alpha]),
+      thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4).fill(7),
     },
+    display: {fullScreen: false, setFullScreen() {}, setStretch() {}},
+    decodeImage: async () => ({path: 'thumbnail', width: 142, height: 80}),
+    readSave: async (name) => saves.get(name) ?? null,
+    writeSave: async (name, bytes) => void saves.set(name, bytes),
+    localTime: () => new Date(2025, 10, 16, 19, 47, 10),
+    notice: (message) => log.push(message),
     loadImage: async (path) => (log.push(path), {path, width: 1280, height: 720}),
     prefetchImage() {},
     readScript: async (name) => (scripts[name] ? new Uint8Array(scripts[name]) : null),
@@ -275,13 +298,13 @@ async function play(scripts, {movie = true, config = new HimorogiConfig()} = {})
     ),
     playMovie: async (path) => (log.push(path), movie),
     saveConfig: () => log.push('save'),
-    unavailable: (command) => log.push(command),
     diagnostic: (message) => log.push(message),
-    ended: () => (ended = true),
+    quit: () => (quit = true),
     random: () => 0,
   };
   const game = new HimorogiGame(host, REVISION, config);
-  await game.start();
+  if (opening) await game.start();
+  else await game.startScenario();
   let now = 0;
   const step = async (frames = 1) => {
     for (let i = 0; i < frames; i++) {
@@ -291,7 +314,27 @@ async function play(scripts, {movie = true, config = new HimorogiConfig()} = {})
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  return {game, config, log, drawn, layers, step, ended: () => ended};
+  const screen = () => game.snapshot().screen;
+  /** Clicks a point, as the original's button areas give it. */
+  const click = async (x, y) => {
+    game.input.move(x, y);
+    await step(1);
+    game.input.press('left');
+    await step(1);
+    game.input.release();
+    await step(1);
+  };
+  /** Advances until `done`, which has to happen within `seconds`. */
+  const until = async (done, seconds = 20) => {
+    for (let i = 0; i < seconds * 55 && !done(); i++) await step(1);
+    assert.ok(done(), `still ${JSON.stringify(game.snapshot())}`);
+  };
+  return {
+    ...{game, config, log, drawn, layers, saves, step, click, until, screen},
+    /** The scenario gave way to the logos or the title. */
+    ended: () => screen() === 'startup' || screen() === 'title',
+    quit: () => quit,
+  };
 }
 
 test('the script machine waits for messages and marks them read', async () => {
@@ -334,7 +377,7 @@ test('a choice jumps to its option and remembers it', async () => {
     ...op.choice(2),
     ...op.set(1, 10),
     ...op.set(2, 20),
-    ...op.end(),
+    ...op.wait(60000),
   ];
   const run = await play({'start.s': script});
   await run.step(6);
@@ -344,7 +387,7 @@ test('a choice jumps to its option and remembers it', async () => {
   await run.step(2);
   run.game.input.press('left');
   await run.step(80);
-  assert.ok(run.ended());
+  assert.equal(run.game.snapshot().mode, 'wait');
   assert.deepEqual([run.game.variables[1], run.game.variables[2]], [0, 20]);
   assert.ok(run.config.isChosen(2, 1));
   assert.ok(!run.config.isChosen(2, 0));
@@ -630,4 +673,458 @@ test('a fast-forward resumes the second effect channel with its own loop flag', 
       [loop ? '+se/bell.ogg loop' : '+se/bell.ogg'],
     );
   }
+});
+
+/** Points on the buttons of the screens, from the areas in Script.dll. */
+const at = {
+  quickSave: [930, 708],
+  quickLoad: [970, 708],
+  save: [1010, 708],
+  load: [1060, 708],
+  configuration: [1120, 708],
+  exit: [1180, 708],
+  backlog: [720, 708],
+  yes: [560, 396],
+  no: [720, 396],
+  closeSlots: [1220, 666],
+  slot: (index) => [553 * Math.floor(index / 5) + 300, 103 * (index % 5) + 90],
+  titleItem: (index) => [1150, 102 * index + 175],
+  extra: (index) => [78 + 231 * index + 100, 300],
+  closeExtra: [1210, 666],
+};
+/** A script that shows a message over a scene, then goes on. */
+const STORY = {
+  'start.s': [
+    ...op.background('bg.bmp'),
+    ...[0x12, 4, 1, 7, ...ascii('suo.png')],
+    ...[0x13, 8, 1, 50, ...u16(640), ...u16(20)],
+    ...op.scene(1),
+    ...op.window(0),
+    ...[0x40, 4, 1, 0],
+    ...[0xb8, 4, 0, 3],
+    ...op.set(100, 130),
+    ...op.number(7),
+    ...op.message('＃蘇芳'),
+    ...op.voice('suo001'),
+    ...op.message('ああ'),
+    ...op.number(8),
+    ...op.message('いい'),
+    ...op.wait(60000),
+  ],
+};
+/** The text of the message window: the speaker's layer comes first, the current text last. */
+const windowText = ({layers}) => {
+  const window = layers.filter(({width}) => width === 640);
+  return [window[0].text, window.at(-1).text];
+};
+
+test('a save keeps the native layout', () => {
+  const state = {
+    script: '01a_00001.s',
+    position: 0x20ea,
+    mode: 'message',
+    background: 'bg015c.bmp',
+    solid: false,
+    sprites: Array.from({length: 10}, (_, i) => ({
+      name: i === 1 ? 'srik0113c.png' : '',
+      x: i < 2 ? 640 : 0,
+      y: 0,
+      scale: i === 1 ? 100 : 0,
+      drawn: i === 1 ? {x: 390, y: 0, width: 500, height: 720} : {x: 0, y: 0, width: 0, height: 0},
+      picture: i === 1 ? {width: 500, height: 720} : {width: 0, height: 0},
+    })),
+    face: '',
+    message: encodeCp932('ああ'),
+    speaker: encodeCp932('蘇芳'),
+    variables: Int32Array.from({length: 256}, (_, i) => (i === 100 ? 128 : 0)),
+    windowStyle: 0,
+    windowShown: true,
+    backlog: [{text: encodeCp932('ああ'), name: encodeCp932('蘇芳'), voice: 'suo001'}],
+    pageMessages: 0,
+    bgm: 'bgm01a',
+    effects: ['', 'bell'],
+    chapter: 1,
+    choice: 0,
+    options: [],
+    date: {year: 2025, month: 11, day: 16, hour: 19, minute: 47, second: 10},
+  };
+  const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
+  pixels.set([1, 2, 3, 255]);
+  const bytes = encodeSave(state, pixels);
+  // 0x100176E0 writes these places, and a save of the original has the same values in them.
+  assert.equal(bytes.length, 45494 + 207152);
+  const view = new ByteView(bytes, {littleEndian: true});
+  assert.deepEqual([view.u32(2), view.u32(10), view.i32(18), view.i32(22)], [45494, 54, 142, 80]);
+  // The bitmap starts with its bottom row.
+  assert.deepEqual([...bytes.subarray(54 + 79 * 142 * 4).subarray(0, 4)], [3, 2, 1, 255]);
+  const block = new ByteView(bytes.subarray(45494), {littleEndian: true});
+  assert.deepEqual([block.u32(0), block.u8(4)], [0x20ea, 3]);
+  assert.equal(block.i32(0xe08 + 400), 128);
+  assert.deepEqual([block.i16(0x120c), block.i8(0x1233)], [640, 100]);
+  assert.deepEqual([block.i32(0x1240), block.i32(0x1290), block.i32(0x12b8)], [390, 500, 720]);
+  assert.deepEqual([block.i32(0x1330), block.i32(0x1358)], [500, 720]);
+  assert.deepEqual([block.u32(0x14d4), block.u8(0x314df)], [1, 1]);
+  assert.equal(String.fromCharCode(...block.cString(0x314e1, 256)), 'bgm01a');
+  assert.equal(block.u16(0x32924), 2025);
+  assert.deepEqual(decodeSave(bytes).state, state);
+  assert.ok(isSave(bytes));
+  assert.ok(!isSave(bytes.subarray(0, bytes.length - 1)));
+  assert.equal(decodeSave(new Uint8Array(100)), null);
+});
+
+test('a saved message comes back with its scene, speaker and voice', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.step(20);
+  await run.click(...at.save);
+  assert.equal(run.screen(), 'save');
+  await run.step(60);
+  // The quick slot cannot be chosen here.
+  await run.click(...at.slot(0));
+  await run.step(40);
+  await run.click(...at.slot(3));
+  await run.step(40);
+  await run.click(...at.yes);
+  assert.ok(run.saves.has('SAVEDATA03.DAT'));
+  assert.equal(run.config.lastSave, 3);
+  await run.step(40);
+  await run.click(...at.closeSlots);
+  await run.until(() => run.screen() === null);
+  // The message is still there, and the story goes on.
+  assert.equal(run.game.snapshot().mode, 'message');
+  await run.click(500, 300);
+  await run.step(5);
+  assert.equal(run.game.snapshot().message, 8);
+
+  const again = await play({...STORY, 'other.s': []}, {saves: run.saves});
+  await again.until(() => again.game.snapshot().mode === 'message');
+  again.game.variables[100] = 1;
+  again.log.length = 0;
+  await again.click(...at.load);
+  await again.step(60);
+  // An empty slot does not react.
+  await again.click(...at.slot(4));
+  await again.click(...at.yes);
+  assert.equal(again.log.filter((entry) => /sys_ok/.test(entry)).length, 0);
+  await again.click(...at.slot(3));
+  await again.step(40);
+  await again.click(...at.yes);
+  await again.until(() => again.screen() === null);
+  assert.deepEqual(
+    {...again.game.snapshot(), position: 0},
+    {script: 'start.s', position: 0, mode: 'message', message: 7, screen: null},
+  );
+  assert.equal(again.game.variables[100], 130);
+  assert.deepEqual(windowText(again), ['蘇芳', 'ああ']);
+  assert.equal(alphaOf(again, 'bgimage/bg.bmp'), 255);
+  assert.equal(alphaOf(again, 'fgimage/suo.png'), 255);
+  // The voice button repeats the line.
+  await again.click(650, 708);
+  assert.ok(again.log.includes('+voice/suo001.ogg'));
+  await again.click(500, 300);
+  await again.step(5);
+  assert.ok(again.config.isRead(7));
+  assert.equal(again.game.snapshot().message, 8);
+});
+
+test('a choice can be saved, and quick loading returns to it', async () => {
+  const head = [...op.window(0), ...[0x40, 4, 1, 0], ...op.message('どう')];
+  const body = head.length + 4 + 2 * (8 + 4) + 4;
+  const run = await play({
+    'start.s': [
+      ...head,
+      ...op.options(),
+      ...op.option('はい', body),
+      ...op.option('いえ', body + 8),
+      ...op.choice(2),
+      ...op.set(1, 10),
+      ...op.set(2, 20),
+      ...op.wait(60000),
+    ],
+  });
+  await run.until(() => run.game.snapshot().mode === 'message');
+  // There is no quick save to load yet.
+  await run.click(...at.quickLoad);
+  assert.equal(run.screen(), null);
+  await run.step(10);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().mode === 'choice');
+  await run.step(2);
+  await run.click(...at.quickSave);
+  assert.ok(run.saves.has('SAVEDATA00.DAT'));
+  assert.ok(run.drawn.some(([name]) => name === 'system/q_save_menu.png'));
+  await run.click(300, 300);
+  await run.until(() => run.game.snapshot().mode === 'wait');
+  assert.deepEqual([run.game.variables[1], run.game.variables[2]], [0, 20]);
+
+  // Loaded in another session, the other option can be taken.
+  const again = await play({...STORY, 'start.s': [...head, ...op.wait(60000)]}, run);
+  assert.equal(run.saves.size, 1);
+  const story = await play(
+    {
+      'start.s': [
+        ...head,
+        ...op.options(),
+        ...op.option('はい', body),
+        ...op.option('いえ', body + 8),
+        ...op.choice(2),
+        ...op.set(1, 10),
+        ...op.set(2, 20),
+        ...op.wait(60000),
+      ],
+    },
+    {saves: run.saves, opening: true},
+  );
+  assert.equal(again.game.snapshot().screen, null);
+  story.config.bytes[208] = 1; // Skip effects, to pass the logos.
+  await story.until(() => story.screen() === 'title');
+  story.config.bytes[208] = 0;
+  await story.step(5);
+  await story.until(() => alphaOf(story, 'system/title_parts.png') === 255);
+  await story.step(80);
+  await story.click(...at.titleItem(1));
+  await story.until(() => story.screen() === 'load');
+  await story.step(60);
+  await story.click(...at.slot(0));
+  await story.step(40);
+  await story.click(...at.yes);
+  await story.until(() => story.screen() === null);
+  assert.equal(story.game.snapshot().mode, 'choice');
+  await story.step(3);
+  await story.click(300, 220);
+  await story.until(() => story.game.snapshot().mode === 'wait');
+  assert.deepEqual([story.game.variables[1], story.game.variables[2]], [10, 20]);
+});
+
+test('quick loading asks first and crossfades to the save', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickSave);
+  await run.until(() => alphaOf(run, 'system/q_save_menu.png') === undefined);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().message === 8);
+  await run.click(...at.quickLoad);
+  assert.equal(run.screen(), 'quick-load');
+  await run.step(30);
+  await run.click(...at.no);
+  await run.until(() => run.screen() === null);
+  assert.equal(run.game.snapshot().message, 8);
+  await run.click(...at.quickLoad);
+  await run.step(30);
+  await run.click(...at.yes);
+  await run.until(() => run.screen() === null);
+  assert.equal(run.game.snapshot().message, 7);
+  await run.step(1);
+  assert.ok(alphaOf(run, 'captured') > 200);
+});
+
+test('a page of vertical text comes back with all its messages', async () => {
+  const script = {
+    'start.s': [
+      ...op.window(1),
+      ...[0x40, 4, 1, 0],
+      ...op.message('ああ'),
+      ...op.message('いい'),
+      ...op.wait(60000),
+    ],
+  };
+  const run = await play(script);
+  const page = (game) => game.layers.findLast(({width, text}) => width === 1280 && text)?.text;
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.step(10);
+  await run.click(500, 300);
+  await run.step(10);
+  assert.equal(page(run), 'ああいい');
+  await run.click(...at.quickSave);
+  const again = await play(script, {saves: run.saves, opening: true});
+  await again.click(500, 300);
+  await again.game.startScenario();
+  again.game.input.clear();
+  again.game.screens.length = 0;
+  await again.until(() => again.game.snapshot().mode === 'message');
+  await again.click(...at.quickLoad);
+  await again.step(30);
+  await again.click(...at.yes);
+  await again.until(() => again.screen() === null);
+  assert.equal(page(again), 'ああいい');
+});
+
+test('the background colour of a save is taken from the script before it', async () => {
+  const script = {
+    'start.s': [
+      ...[0x16, 8, 0, 0, ...u32(0x336699)],
+      ...op.scene(1),
+      ...op.message('ああ'),
+      ...op.wait(60000),
+    ],
+  };
+  const run = await play(script);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickSave);
+  await run.step(110);
+  await run.click(...at.quickLoad);
+  await run.step(30);
+  await run.click(...at.yes);
+  await run.until(() => run.screen() === null);
+  assert.ok(run.drawn.some(([name, color]) => name === 'fill' && color === 0x336699));
+});
+
+test('the backlog shows the lines before the current one, taken options and voices', async () => {
+  const messages = Array.from({length: 6}, (_, i) => [
+    ...op.voice(`suo00${i}`),
+    ...op.message('一二三四五六'[i].repeat(2)),
+  ]).flat();
+  const run = await play({'start.s': [...op.window(0), ...[0x40, 4, 1, 0], ...messages]});
+  for (let i = 0; i < 5; i++) {
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.step(10);
+    await run.click(500, 300);
+    await run.step(4);
+  }
+  const rows = () =>
+    run.layers.filter(({width, height}) => width === 680 && height === 187).map(({text}) => text);
+  // The wheel opens it as well.
+  run.game.input.scroll(1);
+  await run.step(2);
+  assert.equal(run.screen(), 'backlog');
+  assert.deepEqual(rows(), ['三三', '四四', '五五']);
+  await run.step(60);
+  run.game.input.scroll(1);
+  await run.step(1);
+  assert.deepEqual(rows(), ['二二', '三三', '四四']);
+  await run.click(1220, 590);
+  assert.deepEqual(rows(), ['三三', '四四', '五五']);
+  await run.click(230, 70);
+  assert.ok(run.log.includes('+voice/suo002.ogg'));
+  run.game.input.press('right');
+  await run.until(() => run.screen() === null);
+  assert.equal(run.game.snapshot().mode, 'message');
+});
+
+test('settings change what they name and are saved when the screen closes', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.configuration);
+  run.log.length = 0;
+  assert.equal(run.screen(), 'configuration');
+  await run.step(90);
+  // Text speed, by a point in its bar; all messages can be skipped; no more effects.
+  await run.click(576 + 11 * 8 + 5, 180);
+  assert.equal(run.config.textSpeed, 80);
+  await run.click(870, 220);
+  assert.ok(run.config.skipUnread);
+  // Ticking the same box again changes nothing.
+  await run.click(870, 220);
+  assert.equal(run.log.filter((entry) => entry === '+se/sys_check.ogg').length, 1);
+  // The page of the characters.
+  await run.click(890, 270);
+  await run.step(60);
+  await run.click(477 + 11 * 3 + 2, 170);
+  assert.equal(run.config.characterVolume(0), 30);
+  await run.click(450, 100);
+  assert.ok(run.log.includes('+voice/sample0.ogg'));
+  await run.click(1070, 660);
+  await run.step(90);
+  assert.equal(run.screen(), 'configuration');
+  await run.click(1180, 660);
+  assert.equal(run.config.textSpeed, 50);
+  assert.ok(!run.config.skipUnread);
+  assert.equal(run.config.characterVolume(0), 30);
+  await run.click(1070, 660);
+  await run.until(() => run.screen() === null);
+  assert.ok(run.log.includes('save'));
+});
+
+test('the exit screen returns to the title or closes the game', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.exit);
+  await run.step(50);
+  await run.click(780, 396);
+  await run.until(() => run.screen() === null);
+  await run.click(...at.exit);
+  await run.step(50);
+  await run.click(580, 333);
+  await run.step(100);
+  await run.click(...at.no);
+  await run.step(100);
+  assert.equal(run.screen(), 'exit');
+  await run.click(580, 333);
+  await run.step(100);
+  await run.click(...at.yes);
+  await run.until(() => run.screen() === 'title');
+  assert.ok(run.log.includes('+bgm/bgm14.ogg loop'));
+
+  const closed = await play(STORY);
+  await closed.until(() => closed.game.snapshot().mode === 'message');
+  await closed.click(...at.exit);
+  await closed.step(50);
+  await closed.click(580, 396);
+  await closed.step(100);
+  await closed.click(...at.yes);
+  await closed.until(() => closed.quit());
+});
+
+test('the title follows the logos and starts the story', async () => {
+  const run = await play(STORY, {opening: true});
+  assert.equal(run.screen(), 'startup');
+  await run.step(60);
+  assert.ok(alphaOf(run, 'system/logo1.bmp') < 255);
+  // Two pictures of six seconds each, and the fade to black.
+  await run.until(() => run.screen() === 'title', 15);
+  assert.ok(run.log.includes('+bgm/bgm14.ogg loop'));
+  const logo = () => alphaOf(run, 'system/title_logo.png');
+  // A click ends the crossfade, the next one completes the logo, and one more the menu.
+  for (let i = 0; i < 3; i++) await run.click(100, 100);
+  assert.equal(logo(), 255);
+  // The extras are closed until a route is cleared.
+  await run.click(...at.titleItem(3));
+  await run.step(100);
+  assert.equal(run.screen(), 'title');
+  await run.click(...at.titleItem(0));
+  await run.until(() => run.game.snapshot().mode === 'message');
+  assert.equal(run.screen(), null);
+  assert.ok(run.log.includes('-bgm/bgm14.ogg'));
+});
+
+test('a cleared route changes the title and opens the extras', async () => {
+  const config = new HimorogiConfig();
+  config.setCleared(1);
+  config.markPicture(0, 1);
+  const run = await play(STORY, {config, opening: true});
+  await run.until(() => run.screen() === 'title', 15);
+  assert.ok(run.log.includes('system/logo3.bmp'));
+  assert.ok(run.log.includes('+bgm/bgm15.ogg loop'));
+  for (let i = 0; i < 3; i++) await run.click(100, 100);
+  await run.click(...at.titleItem(3));
+  await run.until(() => run.screen() === 'extras');
+  await run.step(60);
+  // The music is for those who finished the last route.
+  await run.click(...at.extra(1));
+  assert.equal(run.screen(), 'extras');
+  await run.click(...at.extra(0));
+  assert.equal(run.screen(), 'graphics');
+  await run.step(90);
+  await run.click(150, 200);
+  await run.step(40);
+  assert.equal(alphaOf(run, 'bgimage/bg.bmp'), 255);
+  // The only picture closes with the next click.
+  await run.click(150, 200);
+  await run.until(() => alphaOf(run, 'bgimage/bg.bmp') === undefined);
+  await run.click(...at.closeExtra);
+  await run.until(() => run.screen() === 'extras');
+  config.setCleared(7);
+  await run.click(...at.extra(1));
+  await run.step(90);
+  await run.click(200, 150);
+  assert.equal(run.log.at(-1), '+bgm/bgm01.ogg loop');
+  // Leaving brings the music of the title back.
+  run.game.input.press('right');
+  await run.until(() => run.screen() === 'extras');
+  assert.equal(
+    run.log.findLast((entry) => entry.startsWith('+bgm')),
+    '+bgm/bgm15.ogg loop',
+  );
+  await run.click(...at.closeExtra);
+  await run.until(() => run.screen() === 'title');
 });

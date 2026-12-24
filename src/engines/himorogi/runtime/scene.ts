@@ -1,4 +1,5 @@
 import {ByteView} from '../../../core/binary.js';
+import type {SavedSprite, SaveState} from '../save-data.js';
 import {SpriteTween, type SpritePlacement} from './tween.js';
 import {loadPicture, type HimorogiCanvas, type HimorogiHost, type HimorogiImage} from './host.js';
 
@@ -32,6 +33,40 @@ export class Sprite {
       height: Math.trunc((height * scale) / 100),
       alpha: 255,
     };
+  }
+
+  /** What a save keeps. A movement is saved as finished, unless it repeats without end. */
+  save(): SavedSprite {
+    const {tween, image} = this;
+    const at = !tween.active ? this.drawn : tween.endless ? tween.current : tween.end();
+    const {width, height} = image ?? {width: 0, height: 0};
+    const gone = tween.active && at.alpha === 0;
+    return {
+      name: gone ? '' : this.name,
+      x: this.x,
+      y: this.y,
+      scale: this.scale,
+      drawn: this.visible
+        ? {x: at.x, y: at.y, width: at.width, height: at.height}
+        : {x: 0, y: 0, width: 0, height: 0},
+      picture: {width, height},
+    };
+  }
+  restore(saved: SavedSprite, image: HimorogiImage | null): void {
+    this.name = saved.name;
+    this.x = saved.x;
+    this.y = saved.y;
+    this.scale = saved.scale;
+    this.image = image;
+    this.visible = image !== null;
+    this.drawn = {...saved.drawn, alpha: 255};
+  }
+
+  reset(): void {
+    this.clear();
+    this.x = this.y = 0;
+    this.image = null;
+    this.visible = this.prepared = this.tween.active = this.tween.endless = false;
   }
 
   startTween(now: number): void {
@@ -110,15 +145,44 @@ export class Scene {
     this.face = '';
   }
 
+  /** Shows nothing, as before a new game. */
+  reset(): void {
+    this.background = this.face = '';
+    this.color = null;
+    this.shown = {image: null, color: null};
+    this.faceImage = null;
+    for (const sprite of this.sprites) sprite.reset();
+  }
+
+  private async image(folder: string, name: string): Promise<HimorogiImage | null> {
+    return name ? loadPicture(this.host, `${folder}/${name}`) : null;
+  }
+
+  /** Loads the pictures of a save. Nothing on screen changes until they are applied. */
+  async restore(state: SaveState, color: number | null): Promise<() => void> {
+    const [background, face, ...sprites] = await Promise.all([
+      this.image('bgimage', state.background),
+      this.image('fgimage', state.face),
+      ...state.sprites.map(({name}) => this.image('fgimage', name)),
+    ]);
+    return () => {
+      this.reset();
+      this.background = state.background;
+      this.color = color;
+      this.shown = {image: background, color};
+      this.face = state.face;
+      this.faceImage = face;
+      state.sprites.forEach((saved, i) => this.sprites[i]!.restore(saved, sprites[i] ?? null));
+    };
+  }
+
   /** Loads everything the script requested. Nothing on screen changes until it is applied. */
   async prepare(): Promise<() => void> {
-    const image = async (folder: string, name: string): Promise<HimorogiImage | null> =>
-      name ? loadPicture(this.host, `${folder}/${name}`) : null;
     const changesBackground = this.color !== null || this.background !== '';
     const [background, face, ...sprites] = await Promise.all([
-      this.color === null ? image('bgimage', this.background) : null,
-      image('fgimage', this.face),
-      ...this.sprites.map((sprite) => image('fgimage', sprite.name)),
+      this.color === null ? this.image('bgimage', this.background) : null,
+      this.image('fgimage', this.face),
+      ...this.sprites.map((sprite) => this.image('fgimage', sprite.name)),
     ]);
     return () => {
       if (changesBackground) this.shown = {image: background, color: this.color};

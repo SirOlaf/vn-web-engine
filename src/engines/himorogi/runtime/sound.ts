@@ -5,7 +5,7 @@ export class ScriptSound {
   private fade: {from: number; to: number; started: number; duration: number} | null = null;
   constructor(
     private readonly sound: HimorogiSound,
-    private readonly volume: number,
+    private volume: number,
   ) {}
 
   fadeIn(now: number, duration: number): void {
@@ -20,6 +20,12 @@ export class ScriptSound {
     const progress = Math.min(1, (now - started) / duration);
     this.sound.setVolume(from + Math.trunc((to - from) * progress));
     if (progress === 1) this.fade = null;
+  }
+  /** Follows the player's volume setting, ending a fade. */
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.fade = null;
+    this.sound.setVolume(volume);
   }
   stop(): void {
     this.sound.stop();

@@ -1,5 +1,8 @@
 import type {PlacedGlyph} from './text-layout.js';
 
+/** ＭＳ 明朝, or ＭＳ ゴシック for the messages of the save slots. */
+export type TextFace = 'mincho' | 'gothic';
+
 /** A decoded picture, or a text layer, that can be drawn. */
 export interface HimorogiImage {
   readonly width: number;
@@ -33,6 +36,16 @@ export interface HimorogiCanvas {
   capture(): void;
   /** Draws the captured frame over the current one. */
   drawCaptured(alpha: number): void;
+  /** The last presented frame in another size, as RGBA rows from the top. */
+  thumbnail(width: number, height: number): Uint8ClampedArray;
+}
+
+/** How the game is presented on the player's screen. */
+export interface HimorogiDisplay {
+  readonly fullScreen: boolean;
+  setFullScreen(on: boolean): void;
+  /** Whether full screen ignores the proportions of the game. */
+  setStretch(on: boolean): void;
 }
 
 /** A sound that starts playing once it is loaded. */
@@ -45,12 +58,15 @@ export interface HimorogiSound {
 
 export interface HimorogiHost {
   readonly canvas: HimorogiCanvas;
+  readonly display: HimorogiDisplay;
   /** Resolves to null when the installation has no such picture. */
   loadImage(path: string): Promise<HimorogiImage | null>;
+  /** Decodes a bitmap that is not part of the installation. */
+  decodeImage(bytes: Uint8Array): Promise<HimorogiImage>;
   /** Hints that a picture will be needed soon. */
   prefetchImage(path: string): void;
   readScript(name: string): Promise<Uint8Array | null>;
-  createTextLayer(width: number, height: number): HimorogiTextLayer;
+  createTextLayer(width: number, height: number, face?: TextFace): HimorogiTextLayer;
   playSound(path: string, loop: boolean, volume: number): HimorogiSound;
   /**
    * Plays a movie to its end; `skippable` once it has been seen. Leaves its last picture on
@@ -58,11 +74,15 @@ export interface HimorogiHost {
    */
   playMovie(path: string, skippable: boolean): Promise<boolean>;
   saveConfig(bytes: Uint8Array): void;
-  /** A command of the message window whose screen this engine does not provide. */
-  unavailable(command: string): void;
+  readSave(name: string): Promise<Uint8Array | null>;
+  writeSave(name: string, bytes: Uint8Array): Promise<void>;
+  /** The time a save is marked with. */
+  localTime(): Date;
+  /** Tells the player about something without stopping the game. */
+  notice(message: string): void;
   diagnostic(message: string): void;
-  /** The scenario returned to the title. */
-  ended(): void;
+  /** The player ended the game. */
+  quit(): void;
   random(): number;
 }
 

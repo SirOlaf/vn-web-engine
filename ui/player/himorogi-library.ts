@@ -1,5 +1,6 @@
 import {writable} from 'svelte/store';
 import {CONFIG_FILE, CONFIG_SIZE} from '../../src/engines/himorogi/config.js';
+import {isSave} from '../../src/engines/himorogi/save-data.js';
 import {HIMOROGI_REVISIONS, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {IndexedDbStore} from '../../src/platform/store.js';
 
@@ -44,9 +45,13 @@ export function writeHimorogiSave(
   name: string,
   bytes: Uint8Array,
 ): Promise<void> {
-  if (name.toUpperCase() !== CONFIG_FILE || bytes.length !== CONFIG_SIZE)
-    throw new Error('Choose the config.dat file of the game’s save folder.');
+  const file = name.toUpperCase();
+  const known =
+    file === CONFIG_FILE
+      ? bytes.length === CONFIG_SIZE
+      : /^SAVEDATA\d\d\.DAT$/.test(file) && isSave(bytes);
+  if (!known) throw new Error('Choose config.dat or a savedata file of this game’s save folder.');
   return withSaves(game, (store) =>
-    store.update((records) => void records.set(CONFIG_FILE, bytes.slice())),
+    store.update((records) => void records.set(file, bytes.slice())),
   );
 }
