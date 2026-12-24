@@ -209,7 +209,7 @@ export class HimorogiConfig {
   }
   /** Opcode 57 records that the volume is finished, where a volume has such a flag. */
   recordCompletion({completion}: Pick<HimorogiRevision, 'completion'>): void {
-    if (completion && this.opens({all: completion})) this.record(COMPLETED, 1);
+    if (completion && this.opens(completion)) this.record(COMPLETED, 1);
   }
   setCleared(flag: number): void {
     this.record(CLEAR_FLAGS + flag, 1);

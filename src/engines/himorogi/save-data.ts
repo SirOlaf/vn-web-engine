@@ -47,14 +47,13 @@ export interface SpritePlacement {
   readonly height: number;
   readonly alpha: number;
 }
-/** A movement of opcodes 72 and 73. Its places are centres, `halfWidth` right of the left edge. */
+/** A movement of opcodes 72 and 73. Its places are given by their centres. */
 export interface SavedMovement {
   readonly active: boolean;
   readonly prepared: boolean;
   readonly endless: boolean;
   readonly repeat: number;
   readonly angle: number;
-  readonly halfWidth: number;
   readonly easing: number;
   readonly from: SpritePlacement;
   readonly to: SpritePlacement;
@@ -223,7 +222,6 @@ export interface SaveLayout {
  */
 class ChoiceBlock {
   readonly view: ByteView;
-  private readonly data: DataView;
   constructor(
     private readonly bytes: Uint8Array,
     private readonly layout: SaveLayout,
@@ -232,7 +230,6 @@ class ChoiceBlock {
     private readonly length = 1,
   ) {
     this.view = new ByteView(bytes, {littleEndian: true});
-    this.data = byteDataView(bytes);
   }
 
   /** Strings keep a final zero. */
@@ -258,9 +255,14 @@ class ChoiceBlock {
   }
 
   write(state: ChoiceState): void {
-    const {at, index, layout, bytes, data} = this;
+    const {at, index, layout, bytes} = this;
+    const data = this.view.view;
     const {movement: moves} = at;
     const {name: size, place} = layout;
+    const set = (offset: number, slot: number, value: number): void =>
+      place === 2
+        ? data.setInt16(offset + slot * 2, value, true)
+        : data.setInt32(offset + slot * 4, value, true);
     data.setUint32(at.position + index * 4, state.position, true);
     this.text(at.background + index * size, state.background, size);
     this.text(at.face + index * size, state.face, size);
@@ -273,13 +275,12 @@ class ChoiceBlock {
     state.sprites.forEach(({name, x, y, scale, drawn, picture, movement}, i) => {
       const slot = index * SPRITES + i;
       this.text(at.sprites + slot * size, name, size);
-      const set = place === 2 ? data.setInt16.bind(data) : data.setInt32.bind(data);
-      set(at.x + slot * place, x, true);
-      set(at.y + slot * place, y, true);
+      set(at.x, slot, x);
+      set(at.y, slot, y);
       data.setInt8(at.scale + slot, scale);
-      if (moves && movement) writeMovement(bytes, moves, i, movement);
-      if (!name) return;
       const {width, height} = picture;
+      if (moves && movement) writeMovement(data, moves, i, movement, Math.trunc(width / 2));
+      if (!name) return;
       [drawn.x, drawn.y, drawn.width, drawn.height, 0, 0, width, height, 255]
         .slice(0, layout.drawnArrays)
         .forEach((value, array) => data.setInt32(this.drawn(array, i), value, true));
@@ -347,19 +348,19 @@ class ChoiceBlock {
 const PLACEMENT = ['x', 'y', 'width', 'height', 'alpha'] as const;
 
 function writeMovement(
-  block: Uint8Array,
+  data: DataView,
   at: MovementOffsets,
   sprite: number,
   movement: SavedMovement,
+  /** From the centre of the picture to its left edge. */
+  halfWidth: number,
 ): void {
-  const data = byteDataView(block);
   const set = (offset: number, value: number): void =>
     data.setInt32(offset + sprite * 4, value, true);
-  const {active, prepared, endless, repeat, angle, halfWidth, easing, from, to, duration} =
-    movement;
-  block[at.active + sprite] = active ? 1 : 0;
-  block[at.prepared + sprite] = prepared ? 1 : 0;
-  block[at.easing + sprite] = easing;
+  const {active, prepared, endless, repeat, angle, easing, from, to, duration} = movement;
+  data.setUint8(at.active + sprite, active ? 1 : 0);
+  data.setUint8(at.prepared + sprite, prepared ? 1 : 0);
+  data.setUint8(at.easing + sprite, easing);
   set(at.halfWidth, halfWidth);
   set(at.endless, endless ? 1 : 0);
   set(at.repeat, repeat);
@@ -383,7 +384,6 @@ function readMovement(view: ByteView, at: MovementOffsets, sprite: number): Save
     endless: get(at.endless) !== 0,
     repeat: get(at.repeat),
     angle: get(at.angle),
-    halfWidth: get(at.halfWidth),
     easing: view.u8(at.easing + sprite),
     from: placement(at.from),
     to: placement(at.to),
@@ -479,7 +479,6 @@ export function decodeSave(
     name: current.raw(at.names + i * MESSAGE, MESSAGE),
     voice: current.string(at.voices + i * MESSAGE, MESSAGE),
   }));
-  const taken = history ? Math.min(history.length, view.u8(history.count)) : 0;
   return {
     thumbnail,
     state: {
@@ -490,9 +489,11 @@ export function decodeSave(
       pageMessages: Math.min(count, view.u32(at.page)),
       bgmLoops: levels === undefined || view.u8(levels + 8) !== 0,
       levels: levels === undefined ? [100, 100] : [view.u32(levels), view.u32(levels + 4)],
-      history: backlogsBefore(backlog, taken).map((lines, i) =>
-        new ChoiceBlock(block, layout, history!.at, i, history!.length).read(lines),
-      ),
+      history: history
+        ? backlogsBefore(backlog, Math.min(history.length, view.u8(history.count))).map(
+            (lines, i) => new ChoiceBlock(block, layout, history.at, i, history.length).read(lines),
+          )
+        : [],
       date: [date(0), date(1), date(2), date(3), date(4), date(5)],
     },
   };

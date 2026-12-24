@@ -2,7 +2,6 @@ import {pictureIndex} from '../../config.js';
 import type {HimorogiImage} from '../host.js';
 import {
   blit,
-  hoveredArea,
   PageScreen,
   screenPictures,
   type Rect,

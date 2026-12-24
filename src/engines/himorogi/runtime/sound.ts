@@ -1,4 +1,4 @@
-import type {HimorogiSound} from './host.js';
+import type {HimorogiHost, HimorogiSound} from './host.js';
 
 /** A sound with the engine's linear volume fades (0x10013720). */
 export class ScriptSound {
@@ -63,5 +63,48 @@ export class VolumeLevel {
   }
   of(volume: number): number {
     return Math.trunc((volume * this.percent) / 100);
+  }
+}
+
+/** The music, or one of the effect channels. */
+export class SoundChannel {
+  /** The file the script asked for, which a save keeps. Other sounds may play in its place. */
+  name = '';
+  readonly level = new VolumeLevel();
+  private sound: ScriptSound | null = null;
+
+  constructor(private readonly host: HimorogiHost) {}
+
+  /** Something was started here and not stopped, although it may be over or silent. */
+  get playing(): boolean {
+    return this.sound !== null;
+  }
+  play(path: string, loop: boolean, volume: number): void {
+    this.stop();
+    this.sound = new ScriptSound(this.host.playSound(path, loop, volume), volume);
+  }
+  stop(): void {
+    this.sound?.stop();
+    this.sound = null;
+  }
+  /** Stops, and forgets what the script asked for. */
+  reset(): void {
+    this.stop();
+    this.name = '';
+    this.level.set(100);
+  }
+  fadeIn(now: number, duration: number): void {
+    this.sound?.fadeIn(now, duration);
+  }
+  fadeOut(now: number, duration: number): void {
+    this.sound?.fadeOut(now, duration);
+  }
+  /** `volume` is the player's setting, of which the channel plays its percentage. */
+  update(now: number, volume: number): void {
+    this.sound?.update(now);
+    if (this.level.update(now)) this.setVolume(volume);
+  }
+  setVolume(volume: number): void {
+    this.sound?.setVolume(this.level.of(volume));
   }
 }

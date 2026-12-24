@@ -115,10 +115,10 @@ export interface HimorogiRevision {
   /** Opcode 22 has no flag for music that plays once. */
   readonly loopsAllMusic: boolean;
   /**
-   * Clear flags that together finish the volume, which changes the logos and the title. Opcode 57
+   * The clear flags that finish the volume, which changes the logos and the title. Opcode 57
    * tests them. Without them, clear flag 1 has this meaning.
    */
-  readonly completion?: readonly number[];
+  readonly completion?: HimorogiUnlock;
   /** A script the title offers once the volume is finished. */
   readonly epilogue?: string;
   /** Voice file prefixes in the order of the configuration's character volumes. */

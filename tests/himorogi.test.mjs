@@ -202,12 +202,18 @@ test('vertical pages write columns from right to left', () => {
   assert.deepEqual([placed[22].x, placed[22].y], [1158, 0]);
 });
 
-test('sprite tweens ease position and fade linearly', () => {
+/** A movement of a picture between the operands of `movement.from` and `movement.to`. */
+function startTween(width, height, from, to) {
   const tween = new SpriteTween();
-  tween.picture = {width: 40, height: 60};
-  tween.setStart(view(movement.from(100, 0, 0)));
-  tween.setEnd(view(movement.to(300, 0, 200, 1000, 1)));
+  tween.picture = {width, height};
+  tween.setStart(view(movement.from(...from)));
+  tween.setEnd(view(movement.to(...to)));
   tween.start(0);
+  return tween;
+}
+
+test('sprite tweens ease position and fade linearly', () => {
+  const tween = startTween(40, 60, [100, 0, 0], [300, 0, 200, 1000, 1]);
   assert.equal(tween.current.x, 80);
   assert.equal(tween.update(500, false), false);
   assert.equal(tween.current.alpha, 100);
@@ -334,8 +340,15 @@ async function play(
     for (let i = 0; i < seconds * 55 && !done(); i++) await step(1);
     assert.ok(done(), `still ${JSON.stringify(game.snapshot())}`);
   };
+  /** Loads the quick save, as the question after it is answered with yes. */
+  const quickLoad = async () => {
+    await click(...at.quickLoad);
+    await step(30);
+    await click(...at.yes);
+    await until(() => screen() === null);
+  };
   return {
-    ...{game, host, config, log, drawn, layers, saves, step, click, until, screen},
+    ...{game, host, config, log, drawn, layers, saves, step, click, until, quickLoad, screen},
     /** The scenario gave way to the logos or the title. */
     ended: () => screen() === 'startup' || screen() === 'title',
     quit: () => quit,
@@ -722,6 +735,8 @@ const windowText = ({layers}) => {
   const window = layers.filter(({width}) => width === 640);
   return [window[0].text, window.at(-1).text];
 };
+/** The text of a vertical page. */
+const pageText = ({layers}) => layers.findLast(({width, text}) => width === 1280 && text)?.text;
 
 test('a save keeps the native layout', () => {
   const state = {
@@ -905,10 +920,7 @@ test('quick loading asks first and crossfades to the save', async () => {
   await run.click(...at.no);
   await run.until(() => run.screen() === null);
   assert.equal(run.game.snapshot().message, 8);
-  await run.click(...at.quickLoad);
-  await run.step(30);
-  await run.click(...at.yes);
-  await run.until(() => run.screen() === null);
+  await run.quickLoad();
   assert.equal(run.game.snapshot().message, 7);
   await run.step(1);
   assert.ok(alphaOf(run, 'captured') > 200);
@@ -925,20 +937,16 @@ test('a page of vertical text comes back with all its messages', async () => {
     ],
   };
   const run = await play(script);
-  const page = (game) => game.layers.findLast(({width, text}) => width === 1280 && text)?.text;
   await run.until(() => run.game.snapshot().mode === 'message');
   await run.step(10);
   await run.click(500, 300);
   await run.step(10);
-  assert.equal(page(run), 'ああいい');
+  assert.equal(pageText(run), 'ああいい');
   await run.click(...at.quickSave);
   const again = await play(script, {saves: run.saves});
   await again.until(() => again.game.snapshot().mode === 'message');
-  await again.click(...at.quickLoad);
-  await again.step(30);
-  await again.click(...at.yes);
-  await again.until(() => again.screen() === null);
-  assert.equal(page(again), 'ああいい');
+  await again.quickLoad();
+  assert.equal(pageText(again), 'ああいい');
 });
 
 test('the background colour of a save is taken from the script before it', async () => {
@@ -954,10 +962,7 @@ test('the background colour of a save is taken from the script before it', async
   await run.until(() => run.game.snapshot().mode === 'message');
   await run.click(...at.quickSave);
   await run.step(110);
-  await run.click(...at.quickLoad);
-  await run.step(30);
-  await run.click(...at.yes);
-  await run.until(() => run.screen() === null);
+  await run.quickLoad();
   assert.ok(run.drawn.some(([name, color]) => name === 'fill' && color === 0x336699));
 });
 
@@ -1185,10 +1190,7 @@ test('a save that does not match its script leaves the game running', async () =
   for (const bad of damaged) {
     run.saves.set('SAVEDATA00.DAT', encodeSave(bad, pixels, PRINTEMPS.save));
     run.log.length = 0;
-    await run.click(...at.quickLoad);
-    await run.step(30);
-    await run.click(...at.yes);
-    await run.until(() => run.screen() === null);
+    await run.quickLoad();
     assert.equal(run.log.filter((entry) => /could not be loaded/.test(entry)).length, 1);
     assert.deepEqual(run.game.snapshot(), before);
   }
@@ -1202,10 +1204,7 @@ test('a save that does not match its script leaves the game running', async () =
   assert.deepEqual(run.game.snapshot(), before);
   run.saves.set('SAVEDATA00.DAT', good);
   await run.step(60);
-  await run.click(...at.quickLoad);
-  await run.step(30);
-  await run.click(...at.yes);
-  await run.until(() => run.screen() === null);
+  await run.quickLoad();
   assert.equal(run.game.snapshot().message, 7);
 
   // From the title, the menu comes back.
@@ -1263,15 +1262,22 @@ test('a quick save that cannot be read leaves the game running', async () => {
   assert.equal(run.screen(), 'quick-load');
 });
 
-/** Opens a page of the extras in a game whose routes are cleared. */
-async function openExtra(index) {
+/** The configuration of a player who has cleared every route. */
+function allCleared() {
   const config = new HimorogiConfig();
   for (const {flag} of REVISION.endings) config.setCleared(flag);
   config.markPicture(0, 1);
-  const run = await play(STORY, {config, opening: true});
+  return config;
+}
+/** Opens a page of the extras. `extras` is where the title offers them. */
+async function openExtra(
+  index,
+  {scripts = STORY, config = allCleared(), revision, extras = at.titleItem(3)} = {},
+) {
+  const run = await play(scripts, {config, opening: true, revision});
   await run.until(() => run.screen() === 'title', 15);
   for (let i = 0; i < 3; i++) await run.click(100, 100);
-  await run.click(...at.titleItem(3));
+  await run.click(...extras);
   await run.until(() => run.screen() === 'extras');
   await run.step(60);
   await run.click(...at.extra(index));
@@ -1334,11 +1340,7 @@ test('a moving sprite rounds its centre, also when its left edge is off the scre
     [1, [639, 612]],
     [3, [640, 621]],
   ]) {
-    const tween = new SpriteTween();
-    tween.picture = {width: 1280, height: 720};
-    tween.setStart(view(movement.from(640, 0, 255)));
-    tween.setEnd(view(movement.to(600, 0, 255, 1000, easing)));
-    tween.start(0);
+    const tween = startTween(1280, 720, [640, 0, 255], [600, 0, 255, 1000, easing]);
     tween.update(20, false);
     const first = tween.current.x;
     tween.update(490, false);
@@ -1351,11 +1353,7 @@ test('a swinging movement returns to where it began on one axis', () => {
     [4, [80, 200], [180, 0]],
     [5, [180, 141], [-20, 200]],
   ]) {
-    const tween = new SpriteTween();
-    tween.picture = {width: 40, height: 60};
-    tween.setStart(view(movement.from(0, 0, 255)));
-    tween.setEnd(view(movement.to(200, 200, 255, 1000, easing)));
-    tween.start(0);
+    const tween = startTween(40, 60, [0, 0, 255], [200, 200, 255, 1000, easing]);
     tween.update(500, false);
     assert.deepEqual([tween.current.x, tween.current.y], middle);
     tween.update(999.9, false);
@@ -1445,14 +1443,14 @@ test('a fast-forward shows the page of vertical text it stopped on', async () =>
   await run.click(...summer.forward);
   await run.until(() => run.game.snapshot().message === 2);
   await run.step(30);
-  const page = run.layers.findLast(({width, text}) => width === 1280 && text).text;
-  assert.equal(page, 'ああいいうう');
+  assert.equal(pageText(run), 'ああいいうう');
 });
 
 /** Buttons that only the second volume has, or has in another place. */
 const summer = {
   forward: [840, 709],
   rewind: [887, 709],
+  extras: [1150, 430],
 };
 /** Two questions, each of which records its answer. */
 const QUESTIONS = (() => {
@@ -1516,10 +1514,7 @@ test('the window returns to the choices taken, also those of a save', async () =
 
   const again = await play(QUESTIONS, {revision: SECOND, saves: run.saves});
   await again.until(() => again.game.snapshot().mode === 'message');
-  await again.click(...at.quickLoad);
-  await again.step(30);
-  await again.click(...at.yes);
-  await again.until(() => again.screen() === null);
+  await again.quickLoad();
   await returns(again);
 });
 
@@ -1537,11 +1532,11 @@ test('a save of the second volume keeps movements, levels and the choices taken'
   }));
   const moving = {
     ...{active: true, prepared: true, endless: true, repeat: 2, angle: 90, easing: 1},
-    ...{halfWidth: 500, duration: 1500, from: place(640, 255), to: place(700, 0)},
+    ...{duration: 1500, from: place(640, 255), to: place(700, 0)},
   };
   const still = {
     ...{active: false, prepared: false, endless: false, repeat: 0, angle: 0, easing: 0},
-    ...{halfWidth: 0, duration: 0, from: {...nothing, alpha: 0}, to: {...nothing, alpha: 0}},
+    ...{duration: 0, from: {...nothing, alpha: 0}, to: {...nothing, alpha: 0}},
   };
   const line = (text) => ({text: encodeCp932(text), name: new Uint8Array(), voice: ''});
   const choice = (index) => ({
@@ -1576,6 +1571,8 @@ test('a save of the second volume keeps movements, levels and the choices taken'
   const block = new ByteView(bytes.subarray(45494), {littleEndian: true});
   // Places 0x10016C60 of the second volume writes.
   assert.deepEqual([block.i32(0xc0c + 4), block.u8(0xdd1), block.i32(0x104c + 4)], [640, 1, 1500]);
+  // Half the width of the picture, and the left edge the movement begins at.
+  assert.deepEqual([block.i32(0xe04 + 4), block.i32(0x1074 + 4)], [500, 140]);
   assert.deepEqual([block.u32(0x31514), block.u32(0x31518), block.u8(0x3151c)], [50, 30, 0]);
   assert.deepEqual([block.u8(0x3151d), block.u32(0x31524), block.u8(0x650e1)], [2, 102, 12]);
   assert.equal(String.fromCharCode(...block.cString(0x6ab60 + 128, 128)), 'bgm2');
@@ -1619,8 +1616,7 @@ test('the other credits have pictures and music of their own', async () => {
 
 test('a finished volume offers its epilogue', async () => {
   const config = new HimorogiConfig();
-  const all = [...'12345'].map(Number);
-  for (const flag of all.slice(1)) config.setCleared(flag);
+  for (const flag of SECOND.completion.all.slice(1)) config.setCleared(flag);
   const finish = {
     'start.s': [...op.complete(), ...op.cleared(1), ...op.complete(), ...op.end()],
     [SECOND.epilogue]: op.message('ああ'),
@@ -1648,14 +1644,7 @@ test('an ending is played again by itself, and the endings follow', async () => 
     [replay]: [...op.message('ああ'), ...op.load('start.s'), ...op.end()],
   };
   const open = async () => {
-    const run = await play(scripts, {config, opening: true, revision: SECOND});
-    await run.until(() => run.screen() === 'title');
-    for (let i = 0; i < 3; i++) await run.click(100, 100);
-    await run.click(1150, 430);
-    await run.until(() => run.screen() === 'extras');
-    await run.step(60);
-    await run.click(...at.extra(4));
-    await run.step(90);
+    const run = await openExtra(4, {scripts, config, revision: SECOND, extras: summer.extras});
     await run.click(400, 220);
     assert.equal(run.screen(), 'endings');
     await run.click(400, 280);

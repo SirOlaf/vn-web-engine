@@ -7,15 +7,13 @@ export const easeLogarithmic = (angle: number): number => Math.log10(Math.sin(an
 
 /** Moves by the same amount all the time, which the engine calculates in whole numbers. */
 const STEADY = null;
-/** How far each value has moved, from 0 to 1 or beyond. */
-interface Progress {
-  readonly x: number | typeof STEADY;
-  readonly y: number | typeof STEADY;
-  readonly size: number | typeof STEADY;
-}
+/** How far a value has moved, from 0 to 1 or beyond. */
+type Progress = number | typeof STEADY;
+/** The easing that swings down and comes back up. */
+const SWINGS_DOWN = 4;
 /** Easing by the operand of opcode 73. `angle` grows from 0 to the angle of opcode 72. */
-function ease(easing: number, angle: number): Progress {
-  const all = (value: Progress['x']): Progress => ({x: value, y: value, size: value});
+function ease(easing: number, angle: number): Readonly<Record<'x' | 'y' | 'size', Progress>> {
+  const all = (value: Progress) => ({x: value, y: value, size: value});
   switch (easing) {
     case 0:
       return all(easeLogarithmic(angle));
@@ -24,7 +22,7 @@ function ease(easing: number, angle: number): Progress {
     case 2:
       return all(Math.cos(angle));
     // The next two swing along one axis and come back.
-    case 4:
+    case SWINGS_DOWN:
       return {x: STEADY, y: Math.sin(2 * angle), size: Math.sin(angle)};
     case 5:
       return {x: Math.sin(2 * angle), y: Math.sin(angle), size: Math.sin(angle)};
@@ -32,7 +30,6 @@ function ease(easing: number, angle: number): Progress {
       return all(STEADY);
   }
 }
-const SWINGS_DOWN = 4;
 
 /** An end of a movement as the script gives it: the centre, and percentages of the picture. */
 interface Place {
@@ -122,22 +119,21 @@ export class SpriteTween {
   }
 
   /** The centre the movement leads to, and the opacity there. */
-  get goal(): {readonly x: number; readonly y: number; readonly alpha: number} {
-    const {x, y, alpha} = this.to;
-    return {x, y, alpha};
+  get goal(): Pick<Place, 'x' | 'y' | 'alpha'> {
+    return this.to;
   }
   /** Where the sprite rests after the movement. */
   end(): SpritePlacement {
-    const at = this.place(this.to);
-    return this.easing === SWINGS_DOWN ? {...at, y: this.from.y} : at;
+    const at = this.measure(this.to);
+    const y = this.easing === SWINGS_DOWN ? this.from.y : at.y;
+    return {...at, x: at.x - this.halfWidth, y};
   }
 
   save(): SavedMovement {
-    const {active, prepared, endless, repeat, angle, easing, duration, halfWidth} = this;
-    const centred = (place: Place): SpritePlacement => ({...this.place(place), x: place.x});
-    const from = centred(this.from),
-      to = centred(this.to);
-    return {active, prepared, endless, repeat, angle, easing, duration, halfWidth, from, to};
+    const {active, prepared, endless, repeat, angle, easing, duration} = this;
+    const from = this.measure(this.from),
+      to = this.measure(this.to);
+    return {active, prepared, endless, repeat, angle, easing, duration, from, to};
   }
   /** Prepares a saved movement. One that was running starts over. */
   restore(saved: SavedMovement): void {
@@ -162,34 +158,32 @@ export class SpriteTween {
   private get halfWidth(): number {
     return Math.trunc(this.picture.width / 2);
   }
-  private place({x, y, widthScale, heightScale, alpha}: Place): SpritePlacement {
+  /** A place in pixels, still by its centre. */
+  private measure({x, y, widthScale, heightScale, alpha}: Place): SpritePlacement {
     const {width, height} = this.picture;
-    return {
-      x: x - this.halfWidth,
-      y,
-      width: scaled(width, widthScale),
-      height: scaled(height, heightScale),
-      alpha,
-    };
+    return {x, y, width: scaled(width, widthScale), height: scaled(height, heightScale), alpha};
   }
 
   private sample(elapsed: number): void {
     const {duration} = this;
-    const from = this.place(this.from),
-      to = this.place(this.to);
+    const from = this.measure(this.from),
+      to = this.measure(this.to);
     const angle = radians(Math.trunc((elapsed * this.angle) / duration));
     const {x, y, size} = ease(this.easing, angle);
-    const steady = (start: number, end: number): number =>
-      start + Math.trunc(((end - start) * elapsed) / duration);
-    const mix = (start: number, end: number, progress: Progress['x']): number =>
-      progress === STEADY ? steady(start, end) : Math.trunc((end - start) * progress + start);
+    const mix = (key: keyof SpritePlacement, progress: Progress): number => {
+      const start = from[key],
+        way = to[key] - start;
+      return progress === STEADY
+        ? start + Math.trunc((way * elapsed) / duration)
+        : Math.trunc(way * progress + start);
+    };
     this.current = {
       // The centre is rounded, not the left edge, which may be negative.
-      x: mix(this.from.x, this.to.x, x) - this.halfWidth,
-      y: mix(from.y, to.y, y),
-      width: mix(from.width, to.width, size),
-      height: mix(from.height, to.height, size),
-      alpha: steady(from.alpha, to.alpha),
+      x: mix('x', x) - this.halfWidth,
+      y: mix('y', y),
+      width: mix('width', size),
+      height: mix('height', size),
+      alpha: mix('alpha', STEADY),
     };
   }
 }

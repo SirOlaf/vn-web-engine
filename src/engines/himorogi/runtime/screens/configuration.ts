@@ -301,8 +301,9 @@ class VoicePage extends PageScreen {
     );
     const {hidden} = context.revision;
     if (hidden && pictures.hidden) {
+      const [x, y] = VOICE_BARS[hidden.character]!;
       const name = context.config.flag(hidden.flag) ? 34 : 0;
-      blit(context, pictures.hidden, [771, 418], 140, 34, 0, name, alpha);
+      blit(context, pictures.hidden, [x - 45, y - 40], 140, 34, 0, name, alpha);
     }
     if (this.hoveredSample >= 0)
       blit(context, parts, SAMPLE_AREAS[this.hoveredSample]!, 30, 29, 130, 30, alpha);

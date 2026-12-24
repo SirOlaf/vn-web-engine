@@ -1,4 +1,3 @@
-import {ByteView} from '../../../core/binary.js';
 import {SPRITES, type ChoiceState, type SavedSprite, type SpritePlacement} from '../save-data.js';
 import {scaled, SpriteTween} from './tween.js';
 import {loadPicture, type HimorogiCanvas, type HimorogiHost, type HimorogiImage} from './host.js';

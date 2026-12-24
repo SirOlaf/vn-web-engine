@@ -148,6 +148,8 @@ const SAVE: SaveLayout = {
   },
 };
 
+/** Clear flags of the routes. */
+const ROUTES = [1, 2, 3, 4, 5];
 const ENDINGS = [
   {flag: 1, replay: '02a_06800.s'},
   {flag: 2, replay: '02a_06700.s'},
@@ -170,7 +172,7 @@ export const ETE: HimorogiRevision = {
   independentMovements: true,
   resumesPages: true,
   loopsAllMusic: false,
-  completion: [1, 2, 3, 4, 5],
+  completion: {all: ROUTES},
   epilogue: '02a_08000.s',
   voices: ['eri', 'suo', 'rik', 'ich', 'dal', 'chi', 'ner', 'yuz'],
   gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
@@ -271,11 +273,11 @@ export const ETE: HimorogiRevision = {
     'c02tm99',
   ],
   unlocks: {
-    extras: {any: [1, 2, 3, 4, 5]},
+    extras: {any: ROUTES},
     graphics: {all: [2]},
     music: {all: [1]},
     comics: {all: ENDINGS.map(({flag}) => flag)},
-    endings: {any: [1, 2, 3, 4, 5]},
+    endings: {any: ROUTES},
   },
   layout: {
     pageTop: 48,
