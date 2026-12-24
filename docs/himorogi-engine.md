@@ -1,0 +1,428 @@
+# Himorogi engine map
+
+Himorogi is Innocent Grey's Direct3D 9 engine. The four FLOWERS volumes use it. This
+document describes its file formats, script machine, scene model and save data, as a
+reference for a web implementation. No implementation exists yet.
+
+Addresses refer to `plugin/Script.dll` of FLOWERS -Le volume sur printemps- unless a
+volume is named. Offsets written `state+N` and `scene+N` are into the two heap objects
+that `Script.dll` keeps at `dword_104A715C` and `dword_104A71B0`.
+
+## Confidence
+
+- **Checked**: tested against all four installations or a native save file.
+- **Read**: taken from decompiled code, not compared with the running game.
+- **Open**: not established. See [Open questions](#open-questions).
+
+Everything is **Read** unless marked otherwise.
+
+## Installations
+
+`FLOWERS.exe` is a small launcher. `Himorogi.dll` owns the window, frame loop, streams
+and layers, and loads the other plugins.
+
+| File                   | SHA-256 prefix     | Volumes   |
+| ---------------------- | ------------------ | --------- |
+| `plugin/Himorogi.dll`  | `893da26d127fc57f` | all       |
+| `plugin/D3D9Layer.dll` | `4f36e77413198076` | all       |
+| `plugin/D3D9Font.dll`  | `a3bf3409d5107ca8` | all       |
+| `plugin/Sound.dll`     | `ef5a7d525c9ca8f7` | all       |
+| `plugin/Movie.dll`     | `541dc1945affddc5` | all       |
+| `plugin/Script.dll`    | `92a12ed2a15fbd7d` | Printemps |
+| `plugin/Script.dll`    | `c3d92deec620c091` | Été       |
+| `plugin/Script.dll`    | `905cf989b46faba0` | Automne   |
+| `plugin/Script.dll`    | `db233fb6c9f4edc3` | Hiver     |
+
+Only `Script.dll` differs. It holds the script machine and every screen, so it selects the
+engine revision. The five shared files are byte-identical (**Checked**).
+
+## Archives
+
+`*.iga` files, little-endian (**Checked**: every entry of all 32 archives).
+
+| Offset | Content                                                             |
+| ------ | ------------------------------------------------------------------- |
+| 0      | `IGA0`                                                              |
+| 4      | 12 bytes, not needed for reading                                    |
+| 16     | varint: byte length of the entry table                              |
+| ...    | entries: three varints each: name offset, data offset, size         |
+| ...    | varint: byte length of the name table                               |
+| ...    | names: one varint per CP932 byte; a name ends where the next begins |
+| ...    | file data; data offsets are relative to this point                  |
+
+A varint accumulates 7 bits per byte, most significant first, and ends at the first byte
+whose low bit is set: `v = (v << 7) | byte` until `v & 1`, then `v >> 1`.
+
+File byte `i` is XORed with `(i + 2) & 0xFF`. Entries of `script.iga` are additionally
+complemented (`^ 0xFF`).
+
+Archives mount as directories named after them: `bgimage/`, `fgimage/`, `system/`,
+`bgm/`, `se/`, `voice/`, `script/`, `video/`. Images are BMP (24 or 32 bit) and PNG, audio
+is Ogg Vorbis, movies are MPEG-1 program streams. Hiver's `system/search%02dmask.msk` is a
+raw 1280-pixel-wide map with one region number per byte.
+
+## Script format
+
+A script is a sequence of records (**Checked**: every script of all four volumes parses to
+its last byte, and every jump and choice target lands on a record).
+
+```
+u8 opcode
+u8 length      header plus operands, excluding the string
+u8 operands[length - 2]
+u8 string[n]   CP932, only for the opcodes below
+```
+
+The string length `n` is stored in the operands:
+
+| Opcodes                               | Location of `n`, from the record start |
+| ------------------------------------- | -------------------------------------- |
+| `00 02 0F 10 12 22 27 28 3F 9C AE B4` | last operand byte                      |
+| `1D`                                  | byte 2                                 |
+| `25 2D`                               | byte 8                                 |
+
+`AE` does not occur in any script; its layout is Read.
+
+Jump targets are byte offsets from the start of the script. There are 256 signed 32-bit
+variables, cleared by a new game and stored in saves.
+
+`start.s` is the entry point. It sets variables 100 to 102 and jumps to the first scene.
+
+## Frame loop
+
+`Himorogi.dll` caps the loop at 55 frames per second. Every launcher sets this with the same
+`SetMaxFPS(0x37)` call. Each frame, `UpdateFrame`:
+
+1. creates the screen object the current mode needs;
+2. runs the handler of the current mode (`state+965`), once;
+3. frees screen objects of other modes;
+4. draws the scene, then the current mode's overlay;
+5. advances sound fades.
+
+**A normal frame executes one script record.** Consecutive records therefore take about
+18 ms each, which is part of the pacing. While fast-forwarding (`scene+8178`), records run
+in a loop within one frame until something clears the flag.
+
+An opcode handler returns the next record address and stores the next mode. Mode 2 continues
+the script; other modes wait.
+
+| Mode     | Purpose                                                    |
+| -------- | ---------------------------------------------------------- |
+| 0, 43    | startup logos and warnings                                 |
+| 1        | title                                                      |
+| 2        | execute script                                             |
+| 3        | show a message                                             |
+| 4        | build the scene and crossfade                              |
+| 5        | timed wait                                                 |
+| 7        | choice                                                     |
+| 9        | notebook                                                   |
+| 10, 11   | save, load                                                 |
+| 12, 13   | configuration, exit prompt                                 |
+| 14       | backlog                                                    |
+| 17       | wait for a sound effect to finish                          |
+| 18       | wait for a click                                           |
+| 25       | pan the `AE` background                                    |
+| 26       | movie                                                      |
+| 28       | quick-load prompt                                          |
+| 29       | screen flash                                               |
+| 30 to 35 | extras: menu, CG, music, voice, four-panel comics, endings |
+| 39, 41   | credits                                                    |
+| 40       | fade the message window                                    |
+
+Hiver renumbers the later modes: window fade is 41, credits are 40 and 42, investigation is
+36 and 37. Modes belong in a per-volume table, not in shared code.
+
+## Opcodes
+
+Operand columns give byte offsets from the record start. `s16` and `u32` are little-endian.
+The counts are occurrences in Printemps, Été, Automne and Hiver scripts.
+
+### Flow
+
+| Op      | Counts          | Effect                                                                                             |
+| ------- | --------------- | -------------------------------------------------------------------------------------------------- |
+| `01`    | 122 99 90 113   | End. Returns to the title through a 3 s crossfade, or to the extras screen that started the script |
+| `02`    | 96 86 78 95     | Load the named script and continue at its start                                                    |
+| `04`    | 8 25 13 26      | `var[u16@2] = s32@4`                                                                               |
+| `05`    | 151 187 137 107 | `var[u16@2] += s32@4`                                                                              |
+| `06`    | 5 19 12 25      | Jump to `u32@12` if `var[u32@4] == s32@8`                                                          |
+| `07`    | unused          | as `06`, `!=`                                                                                      |
+| `08`    | 10 7 5 7        | as `06`, `>`                                                                                       |
+| `09`    | 0 1 1 2         | as `06`, `<`                                                                                       |
+| `0A 0B` | unused          | as `06`, `>=` and `<=`                                                                             |
+| `0D`    | 195 112 74 69   | Jump to `u32@4`                                                                                    |
+| `1B`    | 84 61 46 38     | Show the choice; `u8@2` is the choice number                                                       |
+| `1C`    | 84 61 46 38     | Begin a choice: clear the options                                                                  |
+| `1D`    | 196 138 106 85  | Add an option: text, target `u32@4`; at most four                                                  |
+| `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                             |
+| `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                        |
+| `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                         |
+| `57`    | 0 5 4 2         | Write the configuration file; later volumes also evaluate completion flags                         |
+| `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                      |
+| `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled                                                 |
+| `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                               |
+
+A new choice target is remembered per choice number and option, and marks options the
+player has taken before.
+
+### Text
+
+| Op   | Counts                  | Effect                                                                                                                                                |
+| ---- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0C` | 12869 10266 10990 10283 | Set the message number `u32@4`, the index into the read flags. Ends a fast-forward at an unread message unless the player allows skipping unread text |
+| `00` | 19884 15228 16592 15525 | Show a message and wait                                                                                                                               |
+| `3F` | 300 365 291 616         | Add a line to the backlog without showing it                                                                                                          |
+| `40` | 911 824 1350 1521       | `u8@2`: 0 hides and 1 shows the message window; 2 clears a second scene flag                                                                          |
+| `4C` | 21 38 45 34             | Clear the page                                                                                                                                        |
+| `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                               |
+| `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon                                                                                                          |
+| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, others are full-page vertical text on `system/window%d.png`                                             |
+
+A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
+name for the next message.
+
+### Pictures
+
+| Op   | Counts               | Effect                                                                                        |
+| ---- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `0F` | 242 233 207 235      | Set the background, clear all sprites and the face, and unlock a matching CG                  |
+| `10` | 353 357 346 339      | As `0F`, with the second scene flag set and no CG unlock                                      |
+| `16` | 517 480 438 445      | Set a solid background `u32@4` (`0x00RRGGBB`); `u8@2` is the second scene flag                |
+| `11` | 5481 4615 4503 5011  | Clear all sprites and the face                                                                |
+| `12` | 8002 5043 5150 5850  | Set the image of sprite `u8@2`                                                                |
+| `13` | 10682 6639 7202 7904 | Place sprite `u8@2`: scale percent `s8@3`, centre x `s16@4`, top y `s16@6`. Scale 0 means 100 |
+| `B4` | 1621 1675 1662 1496  | Set the face image beside the message window                                                  |
+| `14` | 10640 8933 9014 9355 | Build the scene and crossfade to it over `u32@4` ms                                           |
+| `9C` | 267 298 236 418      | Load sprite `u8@2` now, hidden, for a tween                                                   |
+| `72` | 549 533 373 790      | Tween start values                                                                            |
+| `73` | 549 533 373 790      | Tween end values                                                                              |
+| `74` | 403 328 227 368      | Start every prepared tween                                                                    |
+| `75` | 549 530 240 428      | Finish every running tween                                                                    |
+| `BF` | 0 0 81 302           | Start the tweens of the `u8@2` sprites listed from byte 3                                     |
+| `C0` | 0 0 75 302           | Finish the tweens of the `u8@2` sprites listed from byte 3                                    |
+| `50` | 6 3 7 8              | Shake: style `u8@2`, repeat `u8@3`, amplitude `s16@4`, period `u32@8` ms                      |
+| `51` | 6 3 7 8              | Stop shaking                                                                                  |
+| `83` | 0 0 0 5              | Flash: colour `u8@2` (white, red, blue, green), count `u8@3`, half-period `u32@4` ms          |
+| `35` | 140 80 60 48         | Animate the lily gauge: `u8@3` is 1 or 2                                                      |
+| `0E` | 1185 1549 1405 1871  | Wait `u32@4` ms, or until the player advances                                                 |
+
+There are ten sprite slots, drawn in slot order.
+
+### Sound
+
+| Op   | Counts              | Effect                                                              |
+| ---- | ------------------- | ------------------------------------------------------------------- |
+| `22` | 278 306 303 285     | Play BGM. From Été, `u8@3` is 1 to loop; Printemps always loops     |
+| `23` | 265 300 294 271     | Stop BGM                                                            |
+| `24` | 222 221 211 212     | Fade BGM out over `u32@4` ms                                        |
+| `25` | 0 0 1 0             | Play BGM, fading in over `u32@4` ms                                 |
+| `27` | 7269 5253 5814 5783 | Play a voice. The first three letters select the character volume   |
+| `2A` | 110 111 117 397     | Stop the voice if `u8@2` is set or auto mode is on                  |
+| `28` | 325 299 322 415     | Play sound effect channel `u8@2`; `u8@3` is 1 to loop               |
+| `29` | 34 125 148 204      | Stop channel `u8@2`                                                 |
+| `2C` | 11 32 45 45         | Fade channel `u8@2` out over `u32@4` ms                             |
+| `2D` | 1 18 12 7           | Play channel `u8@2`, fading in over `u32@4` ms; `u8@3` is 1 to loop |
+| `BB` | 0 21 10 41          | Lower BGM to `u8@3` percent over `u32@4` ms                         |
+| `BC` | 0 20 10 41          | Raise BGM to `u8@2` percent over `u32@4` ms                         |
+| `BD` | 0 17 10 8           | Lower channel 1 to `u8@3` percent over `u32@4` ms                   |
+| `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                   |
+
+There are two sound effect channels. The percentages multiply the player's volume setting.
+
+### Investigation
+
+Only Hiver's scripts use these: `5D 5E 5F 60 61 8B`. The player examines a scene using a
+`.msk` region map, and the script branches on the region (`60` is a jump table) and on what
+has been examined (`5F` tests and `61` sets). Every `Script.dll` contains handlers, but
+Hiver's versions of `5D 5E 62 63 8B` are substantially different, so earlier volumes are not
+evidence for them.
+
+### Unused or without effect
+
+`3A` stores nothing. `36` sets persistent flag `u8@2` to `u8@3`; flag 0 reveals the hidden ninth
+character on the voice settings screen. `B8` sets `scene+446`,
+which is saved; its reader is Open. Handlers with no occurrences in any volume include
+`33 48 59..5B 62..64 66..6B 6E 78 79 7B..7D 81 84 AE..B1 B5 B7 B9`. Among them, `B1` drives a
+15 KB animation routine with 36 cases at `0x10025230`, which needs no implementation for these
+games.
+
+## Scene
+
+The frame is 1280x720. Draw order:
+
+1. background;
+2. `AE` background, when active;
+3. sprites 0 to 9;
+4. message window, gauge, name, text, ruby and face;
+5. choices;
+6. quick-save notice and prompts;
+7. flash.
+
+All drawing is one textured quad with bilinear sampling where scaled, vertex alpha
+modulating the texture, and `SRCALPHA, INVSRCALPHA` blending on non-premultiplied colour.
+Sprite x is `centre - width * scale / 100 / 2`, in truncating integer arithmetic.
+
+Shake offsets the background and sprites by `(-d, +d)`, where
+`d = amplitude * sin(360 * elapsed / period)`. Styles 6 and 7 instead ramp the amplitude and
+advance the angle 4 degrees each frame. The window does not move.
+
+### Crossfade
+
+Scripts and screens use transition type 0 only, in all four volumes. The previous frame,
+captured from the back buffer, is drawn over the live scene with alpha
+`clamp(256 - phase, 0, 255)`, where `phase = elapsed * 256 / duration`. The new scene
+keeps running underneath. Advancing input ends it immediately.
+
+### Sprite tweens
+
+`72`, with the slot in `u8@3`: x `s16@4`, y `s16@6`, width and height percent `s16@8` and
+`s16@10`, alpha `s16@12`, endless flag `s16@14`, repeat count `s16@16`, angle `s16@18`.
+
+`73`, with the slot in `u8@2`: easing `u8@3`, x `s16@4`, y `s16@6`, width and height percent
+`s16@8` and `s16@10`, alpha `u32@12`, duration `u32@16`.
+
+With `a = angle * elapsed / duration` in degrees, the easing factor for position and size is:
+
+| Easing | Factor                  |
+| ------ | ----------------------- |
+| 0      | `log10(9 * sin(a) + 1)` |
+| 1      | `sin(a)`                |
+| 2      | `cos(a)`                |
+| 3      | `elapsed / duration`    |
+
+Alpha is always linear. A tween ending at alpha 0 clears its slot.
+
+In Printemps, `73` measures percentages against the image of the slot named by the latest
+`72`; later volumes use its own slot. The two differ if several `72` records precede their
+`73` records.
+
+## Text
+
+The normal font is ＭＳ 明朝 at 26 pixels and the vertical font is `@ＭＳ 明朝` at 24. Glyphs
+come from GDI `GetGlyphOutline` with 65 grey levels, mapped to alpha 0 to 255 in steps of
+about 4. A shadow colour is set but never drawn. Full-width spaces advance one em.
+
+|             | Normal window              | Vertical page              |
+| ----------- | -------------------------- | -------------------------- |
+| Text origin | (340, 572)                 | (0, 0), starting at x 1200 |
+| Name origin | (250, 566)                 | none                       |
+| Next line   | y + 42                     | x - 42                     |
+| Line break  | after 22 characters        | after 22 characters        |
+| Page        | cleared after each message | accumulates until `4C`     |
+
+When a line is full, one following character is still placed on it if it may not begin a
+line: `、。！？）」』☆♪` and small kana except `っ` and `ヮ`, listed at `0x10023B90`.
+
+- `81 90` (`＄`) forces a line break.
+- `<base<ruby>` sets ruby text in a 12-pixel font, centred on the base text.
+
+Characters appear at intervals from the table `0 0 5 10 15 20 30 50 60 80 100` ms, indexed by
+`(100 - speed) / 10`. At speed 100, or when the player advances, the whole message appears.
+At least one frame passes per character.
+
+Auto mode waits for the voice to end, or `30 * (100 - autoSpeed)` ms without one. Skip mode
+stops at unread messages unless the player allows skipping them.
+
+The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255. These values are from Printemps only.
+
+## Audio
+
+Volume `v` from 0 to 100 is `max(-10000, 2000 * log10(v / 100))` hundredths of a decibel.
+Voice volume is `voice * character / 100`. Fades are linear in `v`, not in decibels.
+
+## Save data
+
+`save/savedata%02d.dat` is a BMP thumbnail followed by a fixed block. The BMP's own size
+field gives the block's position. Slot 0 is the quick save.
+
+| Volume       | Block size |
+| ------------ | ---------- |
+| Printemps    | 207,152    |
+| Été, Automne | 486,316    |
+| Hiver        | 486,468    |
+
+The block is a snapshot, so loading does not replay the script. Offsets for Printemps, with
+rows marked * **Checked** against a native save. The other fields read were empty in it:
+
+| Offset      | Type           | Content                                |
+| ----------- | -------------- | -------------------------------------- |
+| `0x00000` * | u32            | script position                        |
+| `0x00004` * | u8             | mode to resume                         |
+| `0x00005` * | char[256]      | background                             |
+| `0x00105` * | char[10][256]  | sprites                                |
+| `0x00B05`   | char[256]      | face                                   |
+| `0x00C05` * | char[128]      | script name                            |
+| `0x00C85`   | char[256]      | last message                           |
+| `0x00D85`   | char[128]      | speaker                                |
+| `0x00E08` * | s32[256]       | variables                              |
+| `0x01208`   | u8             | window number                          |
+| `0x0120A` * | s16[10]        | sprite centre x                        |
+| `0x0121E`   | s16[10]        | sprite y                               |
+| `0x01232` * | s8[10]         | sprite scale                           |
+| `0x014D4` * | u32            | backlog length                         |
+| `0x014D8`   | char[256][256] | backlog text                           |
+| `0x114D8`   | char[256][256] | backlog names                          |
+| `0x214D8`   | char[256][256] | backlog voices                         |
+| `0x314E1` * | char[256]      | BGM                                    |
+| `0x315E1`   | char[2][256]   | sound effects                          |
+| `0x3270A`   | char[4][128]   | choice options                         |
+| `0x3290C`   | u32[4]         | choice targets                         |
+| `0x32924` * | u16[6]         | year, month, day, hour, minute, second |
+
+`0x100176E0` writes the block and `0x10017ED0` restores it; they name the remaining fields.
+From Été the name fields shrink to 128 bytes, so each volume needs its own layout.
+
+`save/config.dat` is 68,308 bytes in every volume. For Printemps:
+
+| Offset     | Type       | Content                                                      |
+| ---------- | ---------- | ------------------------------------------------------------ |
+| 0          | u8         | full screen                                                  |
+| 3          | u8         | skip unread text                                             |
+| 4, 8       | u32        | text speed, auto speed                                       |
+| 12, 16, 20 | u32        | BGM, sound effect and voice volume                           |
+| 24         | u32[9]     | character volumes: `suo may rik ich rin ner yuz dar`, others |
+| 200        | u32        | window opacity, percent                                      |
+| 205        | u8         | stop the voice when advancing                                |
+| 206        | u8         | move the pointer to default buttons                          |
+| 207        | u8         | skip movies                                                  |
+| 208        | u8         | skip effects                                                 |
+| 209        | u8         | no shake or flash                                            |
+| 331        | u8[]       | clear flags                                                  |
+| 351        | u8[45][10] | CG flags: 1 as a background, 2 as a sprite                   |
+| 1631       | u8[][4]    | choice options taken                                         |
+| 2655       | u8[]       | read flags, by message number                                |
+| 68264      | u8[]       | flags set by `36`                                            |
+
+## Differences between volumes
+
+About four fifths of Été's non-library `Script.dll` code matches Printemps at instruction
+level. Handler changes that alter behaviour:
+
+- **Été**: `BB` to `BE`; `22` and `25` gain a loop flag; `0C`, `14` and `75` leave
+  independently running tweens alone; `73` uses its own slot; `B6` adds window styles; `00`
+  clears the voice name after a hidden name line; `57` evaluates completion.
+- **Automne**: `BF` and `C0`. Handlers shared with Été are otherwise equivalent, except for
+  the condition in `57`.
+- **Hiver**: investigation; two more voice characters; the loop flag of each sound effect channel is kept;
+  each movie remembered as seen; choices are passed over in replay mode 3 (`scene+432`);
+  `57` takes an argument.
+
+## Implementation boundaries
+
+Shared engine: archives, script parsing and execution, scene, tweens, text, audio, and the
+message, choice and wait modes.
+
+Per-volume revision, selected by the `Script.dll` hash: mode numbers, opcode variants, save
+layout, character voice table, CG table, gauge, and every menu or extras screen.
+
+Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical forms. See
+`src/formats`, `src/audio`, `src/video` and `src/text`.
+
+## Open questions
+
+- The visible meaning of the second scene flag (`scene+459`, `scene+460`), and of `B8`.
+- The exact behaviour of easing 0 and the shake styles beside the running game.
+- Hiver's investigation handlers and the notebook, which need their own analysis.
+- Menu and extras screens. Their image names identify them, but layouts and timing are
+  unmapped.
+- Save layouts of Été, Automne and Hiver. No native save was available to check.
