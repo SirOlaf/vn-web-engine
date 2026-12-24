@@ -4,6 +4,7 @@ import {decodeCp932} from '../../../text/cp932.js';
 import type {HimorogiConfig} from '../config.js';
 import type {HimorogiRevision} from '../revision.js';
 import {ChoiceScreen} from './choice.js';
+import {CreditsScreen} from './credits.js';
 import type {HimorogiHost, HimorogiSound} from './host.js';
 import {HimorogiInput} from './input.js';
 import {MessageWindow, type WindowCommand} from './message-window.js';
@@ -42,6 +43,7 @@ type Mode =
   | {kind: 'wait'; until: number}
   | {kind: 'click'; icon: boolean; since: number}
   | {kind: 'choice'; screen: ChoiceScreen}
+  | {kind: 'credits'; screen: CreditsScreen}
   | {kind: 'window-fade'; since: number; duration: number; show: boolean}
   | {kind: 'ended'};
 
@@ -138,6 +140,7 @@ export class HimorogiGame {
       )
         this.window.drawWaitIcon(this.now);
     }
+    if (this.mode.kind === 'credits') this.mode.screen.draw();
     if (this.crossfade) {
       const {started, duration} = this.crossfade;
       const phase = Math.trunc(((this.now - started) * 256) / duration);
@@ -156,7 +159,13 @@ export class HimorogiGame {
     };
   }
 
+  /** Saves what the player has read and seen since the configuration was last written. */
+  saveProgress(): void {
+    if (this.config.changed) this.saveConfig();
+  }
+
   dispose(): void {
+    this.saveProgress();
     this.mode = {kind: 'ended'};
     this.stopSounds();
   }
@@ -222,7 +231,7 @@ export class HimorogiGame {
   // Modes.
 
   private updateMode(): void {
-    const {mode, input} = this;
+    const {mode, input, config} = this;
     switch (mode.kind) {
       case 'script':
         this.execute();
@@ -249,9 +258,15 @@ export class HimorogiGame {
         if (chosen !== null) this.choose(mode.screen, chosen);
         return;
       }
+      case 'credits':
+        if (!mode.screen.update(input, this.now, config.isCleared(1), config.skipEffects)) return;
+        this.bgm?.stop();
+        this.bgm = null;
+        this.mode = SCRIPT;
+        return;
       case 'window-fade': {
         const elapsed = this.now - mode.since;
-        const full = Math.trunc((255 * this.config.windowOpacity) / 100);
+        const full = Math.trunc((255 * config.windowOpacity) / 100);
         const step = Math.trunc((full * elapsed) / mode.duration);
         if (step < full && !this.hurried(false)) {
           this.window.fade = mode.show ? step : full - step;
@@ -412,6 +427,7 @@ export class HimorogiGame {
         this.showMessage(text);
         return next;
       case 0x01:
+        this.saveProgress();
         this.stopSounds();
         this.mode = {kind: 'ended'};
         this.host.ended();
@@ -564,7 +580,10 @@ export class HimorogiGame {
         return next;
       case 0x4d: {
         const show = a.u8(3) !== 0;
-        if (show) this.window.shown = this.window.requested = true;
+        if (show || this.fastForward) this.window.shown = this.window.requested = show;
+        // Fast-forwarding runs on without waiting for the fade (0x1001A560).
+        if (this.fastForward) return next;
+        if (show) this.window.fade = 0;
         this.mode = {
           kind: 'window-fade',
           since: this.now,
@@ -603,6 +622,10 @@ export class HimorogiGame {
       case 0xb2:
         this.playMovie(a.u32(4) + 1);
         return next;
+      case 0xb3:
+        if (a.u8(3) === 3) return this.unsupported(record);
+        if (!this.fastForward) this.startCredits();
+        return next;
       case 0xb4:
         scene.face = decodeCp932(text);
         return next;
@@ -613,10 +636,13 @@ export class HimorogiGame {
         this.fastForward = false;
         return next;
       default:
-        throw new Error(
-          `Opcode ${record.opcode.toString(16).padStart(2, '0')} at ${this.scriptName}:${record.offset} is not supported yet.`,
-        );
+        return this.unsupported(record);
     }
+  }
+  private unsupported({opcode, offset}: ScriptRecord): never {
+    throw new Error(
+      `Opcode ${opcode.toString(16).padStart(2, '0')} at ${this.scriptName}:${offset} is not supported yet.`,
+    );
   }
 
   private compare(opcode: number, left: number, right: number): boolean {
@@ -736,6 +762,7 @@ export class HimorogiGame {
     if (index !== undefined) this.config.markPicture(index, how);
   }
   private saveConfig(): void {
+    this.config.changed = false;
     this.host.saveConfig(this.config.bytes);
   }
 
@@ -746,10 +773,26 @@ export class HimorogiGame {
     const path = this.revision.movies[movie];
     if (this.fastForward || this.config.skipMovies || !path) return;
     this.defer(
-      this.host.playMovie(path, this.config.hasSeenMovie(movie)).then(() => {
-        this.config.markMovieSeen(movie);
+      this.host.playMovie(path, this.config.hasSeenMovie(movie)).then((played) => {
         this.input.clear();
+        if (!played) return;
+        this.config.markMovieSeen(movie);
+        // The last picture of the movie fades out over the scene (0x1000F6E0).
+        this.host.canvas.capture();
         this.crossfade = {started: this.now, duration: 2000};
+      }),
+    );
+  }
+
+  /** Mode 39 (0x10013BA0). Versions other than 3 share this sequence. */
+  private startCredits(): void {
+    this.bgm?.stop();
+    this.bgm = null;
+    this.defer(
+      CreditsScreen.load(this.host).then((screen) => {
+        const volume = this.config.bgmVolume;
+        this.bgm = new ScriptSound(this.host.playSound('bgm/eds.ogg', false, volume), volume);
+        this.mode = {kind: 'credits', screen};
       }),
     );
   }

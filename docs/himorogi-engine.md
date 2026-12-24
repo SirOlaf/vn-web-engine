@@ -101,7 +101,7 @@ variables, cleared by a new game and stored in saves.
 
 **A normal frame executes one script record.** Consecutive records therefore take about
 18 ms each, which is part of the pacing. While fast-forwarding (`scene+8178`), records run
-in a loop within one frame until something clears the flag.
+in a loop within one frame until something clears the flag, whatever mode a record selects.
 
 An opcode handler returns the next record address and stores the next mode. Mode 2 continues
 the script; other modes wait.
@@ -179,7 +179,8 @@ player has taken before.
 | `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, others are full-page vertical text on `system/window%d.png`                                             |
 
 A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
-name for the next message.
+name for the next message. The name is removed when that message ends, so the text shown again
+behind a choice has none.
 
 ### Pictures
 
@@ -295,6 +296,26 @@ Alpha is always linear. A tween ending at alpha 0 clears its slot.
 In Printemps, `73` measures percentages against the image of the slot named by the latest
 `72`; later volumes use its own slot. The two differ if several `72` records precede their
 `73` records.
+
+A tween that ends by itself stays prepared, so the next `74` starts it again. Only finishing it
+while it still moves, by `75` or the end of a message, clears that. In Printemps the restarts
+reach only slots without a picture.
+
+### Movies and credits
+
+A movie keeps the scene below it. When it ends or is skipped, its last picture fades out over the
+scene for 2 s. The right button skips a movie that has been seen.
+
+Mode 39 plays the credits. It replaces the music with `bgm/eds.ogg`, played once, and shows
+`system/credit01.png` to `credit16.png` over `system/creditbase01.bmp` to `creditbase03.bmp`:
+
+1. the background appears from white in 2.5 s;
+2. each page fades in for 1.2 s, stays for 6 s and fades out for 1.2 s;
+3. after pages 5 and 10 the picture fades to white in 2 s and the next background follows;
+4. page 16 stays for 10 s, then everything fades to white in 5 s and the script continues.
+
+Any button skips them once clear flag 1 is set. Version 3 of `B3` uses mode 41 instead, which no
+Printemps script does.
 
 ## Text
 

@@ -15,6 +15,8 @@ const CLEAR_FLAGS = 331,
 export class HimorogiConfig {
   readonly bytes: Uint8Array;
   private readonly view: DataView;
+  /** Something was recorded since the configuration was last saved. */
+  changed = false;
 
   constructor(stored?: Uint8Array | null) {
     this.bytes = new Uint8Array(CONFIG_SIZE);
@@ -35,6 +37,11 @@ export class HimorogiConfig {
     this.bytes[205] = 1; // Stop the voice when advancing.
   }
 
+  private record(offset: number, value: number): void {
+    if (this.bytes[offset] === value) return;
+    this.bytes[offset] = value;
+    this.changed = true;
+  }
   private u32(offset: number): number {
     return this.view.getUint32(offset, true);
   }
@@ -77,34 +84,34 @@ export class HimorogiConfig {
     return message < READ_COUNT && this.bytes[READ + message] !== 0;
   }
   markRead(message: number): void {
-    if (message < READ_COUNT) this.bytes[READ + message] = 1;
+    if (message < READ_COUNT) this.record(READ + message, 1);
   }
   isCleared(flag: number): boolean {
     return this.bytes[CLEAR_FLAGS + flag] === 1;
   }
   setCleared(flag: number): void {
-    this.bytes[CLEAR_FLAGS + flag] = 1;
+    this.record(CLEAR_FLAGS + flag, 1);
   }
   isChosen(choice: number, option: number): boolean {
     return this.bytes[CHOICES + choice * 4 + option] !== 0;
   }
   markChosen(choice: number, option: number): void {
-    this.bytes[CHOICES + choice * 4 + option] = 1;
+    this.record(CHOICES + choice * 4 + option, 1);
   }
   hasSeenMovie(movie: number): boolean {
     return this.bytes[MOVIES + movie] !== 0;
   }
   markMovieSeen(movie: number): void {
-    this.bytes[MOVIES + movie] = 1;
+    this.record(MOVIES + movie, 1);
   }
   setExtra(group: number, entry: number): void {
-    this.bytes[211 + group * 30 + entry] = 1;
+    this.record(211 + group * 30 + entry, 1);
   }
   setFlag(flag: number, value: number): void {
-    this.bytes[FLAGS + flag] = value;
+    this.record(FLAGS + flag, value);
   }
   /** Marks a picture seen, as a background (1) or as a sprite (2). */
   markPicture(index: number, how: 1 | 2): void {
-    this.bytes[CG_FLAGS + index] = how;
+    this.record(CG_FLAGS + index, how);
   }
 }

@@ -3,11 +3,13 @@ import test from 'node:test';
 import {BlobSource} from '../dist/core/source.js';
 import {ByteView} from '../dist/core/binary.js';
 import {HimorogiConfig, CONFIG_SIZE} from '../dist/engines/himorogi/config.js';
+import {himorogiSelectedPath} from '../dist/engines/himorogi/installation-markers.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
 import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
 import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
+import {InstallationSelectionFiles} from '../dist/platform/installation-picker.js';
 import {encodeCp932} from '../dist/text/cp932.js';
 
 const ascii = (text) => [...text].map((c) => c.charCodeAt(0));
@@ -76,6 +78,11 @@ const op = {
   number: (value) => [0x0c, 8, 0, 0, ...u32(value)],
   wait: (ms) => [0x0e, 8, 0, 0, ...u32(ms)],
   background: (name) => [0x0f, 4, 1, name.length, ...ascii(name)],
+  windowFade: (show, ms) => [0x4d, 8, 0, show, ...u32(ms)],
+  window: (style) => [0xb6, 4, style, 0],
+  movie: () => [0xb2, 8, 0, 0, ...u32(0)],
+  credits: (version) => [0xb3, 4, 0, version],
+  cleared: (flag) => [0x21, 4, flag, 0],
   scene: (ms) => [0x14, 8, 0, 0, ...u32(ms)],
   choice: (id) => [0x1b, 4, id, 0],
   options: () => [0x1c, 4, 0, 0],
@@ -225,41 +232,50 @@ const REVISION = {
   title: 'Test',
   voices: ['suo'],
   gauge: [32, 255],
-  movies: {},
+  movies: {1: 'video/op.mpg'},
   pictures: [['bg.bmp']],
 };
 
 /** Runs scripts in a host without output. `step` advances native frames. */
-async function play(scripts) {
-  const log = [];
+async function play(scripts, {movie = true, config = new HimorogiConfig()} = {}) {
+  const log = [],
+    drawn = [];
   let ended = false;
   const layer = (width, height) => ({width, height, clear() {}, add() {}});
   const host = {
-    canvas: {fill() {}, draw() {}, capture: () => log.push('capture'), drawCaptured() {}},
-    loadImage: async (path) => (log.push(path), {width: 1280, height: 720}),
+    canvas: {
+      fill: (color, alpha = 255) => drawn.push(['fill', color, alpha]),
+      draw: (image, ...rest) => drawn.push([image.path, rest[8] ?? 255]),
+      capture: () => log.push('capture'),
+      drawCaptured: (alpha) => drawn.push(['captured', alpha]),
+    },
+    loadImage: async (path) => (log.push(path), {path, width: 1280, height: 720}),
     prefetchImage() {},
     readScript: async (name) => (scripts[name] ? new Uint8Array(scripts[name]) : null),
     createTextLayer: layer,
-    playSound: (path) => ({setVolume() {}, ended: () => true, stop: () => log.push(`-${path}`)}),
-    playMovie: async () => {},
+    playSound: (path) => (
+      log.push(`+${path}`),
+      {setVolume() {}, ended: () => true, stop: () => log.push(`-${path}`)}
+    ),
+    playMovie: async (path) => (log.push(path), movie),
     saveConfig: () => log.push('save'),
     unavailable: (command) => log.push(command),
     diagnostic: (message) => log.push(message),
     ended: () => (ended = true),
     random: () => 0,
   };
-  const config = new HimorogiConfig();
   const game = new HimorogiGame(host, REVISION, config);
   await game.start();
   let now = 0;
   const step = async (frames = 1) => {
     for (let i = 0; i < frames; i++) {
+      drawn.length = 0;
       game.frame((now += 1000 / 55));
       game.draw();
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  return {game, config, log, step, ended: () => ended};
+  return {game, config, log, drawn, step, ended: () => ended};
 }
 
 test('the script machine waits for messages and marks them read', async () => {
@@ -363,4 +379,149 @@ test('an unseen opening ends fast-forwarding even when movies are disabled', asy
 test('unsupported opcodes stop the game with their location', async () => {
   const run = await play({'start.s': [0x5e, 4, 0, 0]});
   await assert.rejects(run.step(1), /Opcode 5e at start\.s:0/);
+});
+
+/** The opacity a picture was drawn with in the last frame, or undefined. */
+const alphaOf = (run, path) => run.drawn.find(([name]) => name === path)?.[1];
+
+test('the credits play their pages, then the script records the cleared route', async () => {
+  const script = [...op.credits(1), ...op.cleared(1), ...op.end()];
+  const run = await play({'start.s': script});
+  await run.step(2);
+  assert.equal(run.game.snapshot().mode, 'credits');
+  assert.ok(run.log.includes('+bgm/eds.ogg'));
+  // White over the first background, before any page.
+  assert.ok(run.drawn.some(([name, color]) => name === 'fill' && color === 0xffffff));
+  assert.equal(alphaOf(run, 'system/creditbase01.bmp'), 255);
+  assert.equal(alphaOf(run, 'system/credit01.png'), 0);
+  // Input does not skip the first showing.
+  run.game.input.press('left');
+  await run.step(1);
+  assert.equal(run.game.snapshot().mode, 'credits');
+  const shown = new Set(),
+    backgrounds = new Set();
+  let frames = 0;
+  for (; !run.ended() && frames < 12000; frames++) {
+    await run.step(1);
+    for (const [name, alpha] of run.drawn)
+      if (/creditbase/.test(name)) backgrounds.add(name);
+      else if (/credit\d/.test(name) && alpha === 255) shown.add(name);
+  }
+  assert.ok(run.ended());
+  assert.deepEqual([shown.size, backgrounds.size], [16, 3]);
+  // 3 openings, 16 pages, 15 holds and exits, 2 changes, the last hold and the closing.
+  const seconds = 3 * 2.5 + 16 * 1.2 + 15 * 7.2 + 2 * 2 + 10 + 5;
+  assert.ok(Math.abs(frames / 55 - seconds) < 2, `${frames / 55} s instead of ${seconds} s`);
+  assert.ok(run.config.isCleared(1));
+  assert.ok(run.log.includes('-bgm/eds.ogg'));
+
+  // Once the route is cleared, a click passes them.
+  const again = await play({'start.s': script}, {config: run.config});
+  await again.step(3);
+  again.game.input.press('left');
+  await again.step(4);
+  assert.ok(again.ended());
+});
+
+test('a movie fades from its last picture and is only remembered when it played', async () => {
+  const script = [...op.movie(), ...op.wait(60000), ...op.end()];
+  const played = await play({'start.s': script});
+  await played.step(3);
+  assert.ok(played.log.indexOf('capture') > played.log.indexOf('video/op.mpg'));
+  assert.ok(alphaOf(played, 'captured') > 200);
+  assert.ok(played.config.hasSeenMovie(1));
+
+  const failed = await play({'start.s': script}, {movie: false});
+  await failed.step(3);
+  assert.equal(failed.game.snapshot().mode, 'wait');
+  assert.ok(!failed.log.includes('capture'));
+  assert.equal(alphaOf(failed, 'captured'), undefined);
+  assert.ok(!failed.config.hasSeenMovie(1));
+});
+
+test('a page window fades in from nothing', async () => {
+  const run = await play({
+    'start.s': [...op.window(1), ...op.windowFade(1, 500), ...op.wait(60000), ...op.end()],
+  });
+  const alphas = [];
+  for (let i = 0; i < 40; i++) {
+    await run.step(1);
+    const alpha = alphaOf(run, 'system/window1.png');
+    if (alpha !== undefined) alphas.push(alpha);
+  }
+  assert.equal(alphas[0], 0);
+  assert.deepEqual(
+    alphas,
+    alphas.toSorted((a, b) => a - b),
+  );
+  assert.equal(alphas.at(-1), Math.trunc(255 * 0.6));
+});
+
+test('fast-forwarding does not wait for window fades', async () => {
+  const config = new HimorogiConfig();
+  config.markRead(1);
+  const run = await play(
+    {
+      'start.s': [
+        ...op.number(1),
+        ...op.message('あ'),
+        ...op.windowFade(0, 60000),
+        ...op.windowFade(1, 60000),
+        ...op.number(2),
+        ...op.message('い'),
+        ...op.end(),
+      ],
+    },
+    {config},
+  );
+  await run.step(3);
+  run.game.input.move(880, 708);
+  run.game.input.press('left');
+  await run.step(6);
+  assert.deepEqual([run.game.snapshot().mode, run.game.snapshot().message], ['message', 2]);
+  assert.equal(alphaOf(run, 'system/window.png'), Math.trunc(255 * 0.6));
+});
+
+test('read messages are saved when the scenario ends and when the player closes', async () => {
+  const script = [...op.number(5), ...op.message('あ'), ...op.wait(60000), ...op.end()];
+  const saves = (run) => run.log.filter((entry) => entry === 'save').length;
+  const read = async (run) => {
+    await run.step(6);
+    run.game.input.press('left');
+    await run.step(3);
+    assert.ok(run.config.isRead(5));
+  };
+  const closed = await play({'start.s': script});
+  closed.game.saveProgress();
+  assert.equal(saves(closed), 0);
+  await read(closed);
+  assert.equal(saves(closed), 0);
+  closed.game.dispose();
+  closed.game.dispose();
+  assert.equal(saves(closed), 1);
+
+  const finished = await play({'start.s': script});
+  await read(finished);
+  finished.game.input.press('left');
+  await finished.step(4);
+  assert.ok(finished.ended());
+  assert.equal(saves(finished), 1);
+});
+
+test('an engine library added without its folder is placed in plugin', () => {
+  const files = new InstallationSelectionFiles((path) => path.toLowerCase(), himorogiSelectedPath);
+  const file = (path) => ({path, file: new Blob([])});
+  files.add({directory: false, files: [file('/script.iga')]});
+  const added = files.add({directory: false, files: [file('/Script.dll')]});
+  assert.deepEqual(
+    added.files.map(({path}) => path),
+    ['/script.iga', '/plugin/Script.dll'],
+  );
+  // Folder selections keep their paths.
+  const folder = files.add({directory: true, files: [file('/plugin/Script.dll')]});
+  assert.deepEqual(
+    folder.files.map(({path}) => path),
+    ['/plugin/Script.dll'],
+  );
+  assert.equal(himorogiSelectedPath('/Script.dll', true), '/Script.dll');
 });

@@ -12,8 +12,8 @@ opcodes, modes, layouts and the differences between volumes.
   pictures and movies, taken choices and cleared routes.
 - `runtime/`: the game without any browser dependency. `game.ts` executes one script record per
   frame at 55 frames per second and owns the modes; `scene.ts`, `tween.ts` and `shake.ts` move the
-  pictures; `message-window.ts`, `text-layout.ts` and `choice.ts` draw the interface. `host.ts` is
-  everything the runtime asks of its host.
+  pictures; `message-window.ts`, `text-layout.ts` and `choice.ts` draw the interface; `credits.ts`
+  plays the credits. `host.ts` is everything the runtime asks of its host.
 - `browser/`: a 1280x720 2D canvas, Web Audio, movies and input.
 
 The archive and script readers are in `src/formats/himorogi/`.
@@ -22,8 +22,8 @@ The archive and script readers are in `src/formats/himorogi/`.
 
 _Printemps_ plays from `start.s` through its scenario: backgrounds, sprites and their movements,
 faces, crossfades, shakes, horizontal and vertical text with ruby, music, effects, voices, the
-opening movie, choices, the lily gauge, and skip, auto and fast-forward. `config.dat` can be
-imported and exported.
+opening movie, the credits, choices, the lily gauge, and skip, auto and fast-forward. `config.dat`
+can be imported and exported.
 
 Not implemented:
 

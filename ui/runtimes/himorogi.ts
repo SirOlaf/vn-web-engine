@@ -2,6 +2,7 @@ import {BlobSource, type ByteSource} from '../../src/core/source.js';
 import {HimorogiBrowserPlayer} from '../../src/engines/himorogi/browser/player.js';
 import {HimorogiConfig} from '../../src/engines/himorogi/config.js';
 import {HimorogiFiles} from '../../src/engines/himorogi/files.js';
+import {himorogiSelectedPath} from '../../src/engines/himorogi/installation-markers.js';
 import {identifyHimorogi, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {BrowserPageFullscreenHost} from '../../src/platform/browser-page-fullscreen.js';
 import type {CachedInstallation, InstallationFile} from '../../src/platform/installation-cache.js';
@@ -111,6 +112,7 @@ const installationControls = mountInstallationControls({
   input: element<HTMLInputElement>('files'),
   current: () => selectedInstallation,
   canonicalPath: pathKey,
+  selectedPath: himorogiSelectedPath,
   busy: () => busy || started || saveBusy,
   setBusy: (value) => {
     busy = value;
@@ -142,12 +144,22 @@ function stopped(error?: unknown): void {
 }
 
 async function run({files, revision, saves}: Installation): Promise<void> {
-  const config = new HimorogiConfig((await saves.snapshot()).get(HIMOROGI_CONFIG));
+  // Browsers only let audio start inside the click, before anything is awaited.
+  const audioContext = new AudioContext();
+  void audioContext.resume().catch(() => {});
+  let config: HimorogiConfig;
+  try {
+    config = new HimorogiConfig((await saves.snapshot()).get(HIMOROGI_CONFIG));
+  } catch (error) {
+    void audioContext.close();
+    throw error;
+  }
   player = new HimorogiBrowserPlayer({
     files,
     revision,
     config,
     document,
+    audioContext,
     saveConfig: (bytes) => {
       const stored = bytes.slice();
       void saves.update((records) => void records.set(HIMOROGI_CONFIG, stored)).catch(report);

@@ -76,7 +76,7 @@ const game = new HimorogiGame(
     readScript: async (name) => (visited.push(name), files.read(`script/${name}`)),
     createTextLayer: (width, height) => ({width, height, clear() {}, add() {}}),
     playSound: (path) => (has(path), {setVolume() {}, ended: () => true, stop() {}}),
-    playMovie: async (path) => void has(path),
+    playMovie: async (path) => Boolean(has(path)),
     saveConfig() {},
     unavailable() {},
     diagnostic() {},

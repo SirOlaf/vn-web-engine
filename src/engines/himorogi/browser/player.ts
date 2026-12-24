@@ -26,6 +26,8 @@ export interface HimorogiBrowserPlayerOptions {
   readonly revision: HimorogiRevision;
   readonly config: HimorogiConfig;
   readonly document: Document;
+  /** Created and resumed inside the Play gesture; the player closes it. */
+  readonly audioContext: AudioContext;
   saveConfig(bytes: Uint8Array): void;
   /** Tells the player about something without stopping the game. */
   notice(message: string): void;
@@ -40,7 +42,8 @@ export class HimorogiBrowserPlayer {
   readonly game: HimorogiGame;
   private readonly canvas: HTMLCanvasElement;
   private readonly movieCanvas: HTMLCanvasElement;
-  private readonly context = new AudioContext();
+  private readonly context: AudioContext;
+  private readonly frame: BrowserCanvas;
   private readonly audio: BrowserAudioTransport;
   private readonly soundPaths: string[] = [];
   private readonly pictures = new Map<string, Promise<HimorogiImage | null>>();
@@ -57,6 +60,7 @@ export class HimorogiBrowserPlayer {
 
   constructor(private readonly options: HimorogiBrowserPlayerOptions) {
     const {document} = options;
+    this.context = options.audioContext;
     this.panel = document.createElement('section');
     this.panel.className = 'live-player';
     this.panel.style.position = 'relative';
@@ -66,6 +70,7 @@ export class HimorogiBrowserPlayer {
     this.canvas.tabIndex = 0;
     this.canvas.setAttribute('aria-label', `${options.revision.title} game screen`);
     this.canvas.style.cssText = 'touch-action:none;user-select:none;-webkit-touch-callout:none';
+    this.frame = new BrowserCanvas(this.canvas);
     this.movieCanvas = document.createElement('canvas');
     this.movieCanvas.setAttribute('aria-label', 'Movie');
     this.movieCanvas.style.cssText = 'display:none;pointer-events:none';
@@ -81,7 +86,6 @@ export class HimorogiBrowserPlayer {
     this.bindInput();
   }
 
-  /** Call from the Play button handler so audio starts inside the user gesture. */
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -123,7 +127,7 @@ export class HimorogiBrowserPlayer {
     const {document, files} = this.options;
     const rasterizer = new CanvasGlyphRasterizer(document, [FACE]);
     return {
-      canvas: new BrowserCanvas(this.canvas),
+      canvas: this.frame,
       loadImage: (path) => this.picture(path),
       prefetchImage: (path) => void this.picture(path).catch(() => undefined),
       readScript: (name) => files.read(`script/${name}`),
@@ -196,14 +200,17 @@ export class HimorogiBrowserPlayer {
   }
 
   /** Plays a movie above the game until it ends or the right button skips it. */
-  private async playMovie(path: string, skippable: boolean): Promise<void> {
+  private async playMovie(path: string, skippable: boolean): Promise<boolean> {
     const source = await this.options.files.open(path);
-    if (!source) return this.options.diagnostic(`Missing movie ${path}`);
+    if (!source) {
+      this.options.diagnostic(`Missing movie ${path}`);
+      return false;
+    }
     const voice = new StreamMovieVoice(this.context, await workerSourceOf(source));
+    let shown: YuvFrame | undefined;
     try {
       voice.pause(false);
       await new Promise<void>((resolve, reject) => {
-        let shown: YuvFrame | undefined;
         const finish = (): void => {
           clearInterval(timer);
           this.skipMovie = null;
@@ -231,8 +238,16 @@ export class HimorogiBrowserPlayer {
         }, 16);
         if (skippable) this.skipMovie = finish;
       });
+      if (this.abort.signal.aborted) return false;
+      if (shown && this.movieRenderer) {
+        // The WebGL buffer is only readable in the task that drew it.
+        this.movieRenderer.draw(shown);
+        this.frame.showMovie(this.movieCanvas);
+      }
+      return true;
     } catch (error) {
       this.options.diagnostic(`Movie ${path}: ${error instanceof Error ? error.message : error}`);
+      return false;
     } finally {
       voice.dispose();
       this.movieCanvas.style.display = 'none';
@@ -364,6 +379,14 @@ export class HimorogiBrowserPlayer {
       {signal},
     );
     canvas.addEventListener('blur', () => input.releaseControl(), {signal});
+    // A hidden page may be discarded without another event.
+    this.options.document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (this.options.document.visibilityState === 'hidden') this.game.saveProgress();
+      },
+      {signal},
+    );
   }
 
   dispose(): void {

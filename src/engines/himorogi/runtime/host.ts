@@ -52,8 +52,11 @@ export interface HimorogiHost {
   readScript(name: string): Promise<Uint8Array | null>;
   createTextLayer(width: number, height: number): HimorogiTextLayer;
   playSound(path: string, loop: boolean, volume: number): HimorogiSound;
-  /** Plays a movie to its end; `skippable` once it has been seen. */
-  playMovie(path: string, skippable: boolean): Promise<void>;
+  /**
+   * Plays a movie to its end; `skippable` once it has been seen. Leaves its last picture on
+   * the canvas and resolves to true, or to false when the movie could not be played.
+   */
+  playMovie(path: string, skippable: boolean): Promise<boolean>;
   saveConfig(bytes: Uint8Array): void;
   /** A command of the message window whose screen this engine does not provide. */
   unavailable(command: string): void;

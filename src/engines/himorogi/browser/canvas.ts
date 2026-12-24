@@ -71,6 +71,16 @@ export class BrowserCanvas implements HimorogiCanvas {
     );
   }
 
+  /** Replaces the frame with a movie picture, in its own proportions on black. */
+  showMovie(movie: HTMLCanvasElement): void {
+    const {width, height} = this.element;
+    const scale = Math.min(width / movie.width, height / movie.height);
+    const w = movie.width * scale,
+      h = movie.height * scale;
+    this.fill(0);
+    this.context.drawImage(movie, (width - w) / 2, (height - h) / 2, w, h);
+  }
+
   capture(): void {
     this.capturedContext.drawImage(this.element, 0, 0);
   }
