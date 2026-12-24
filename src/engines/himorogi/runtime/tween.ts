@@ -5,15 +5,17 @@ export const radians = (degrees: number): number => (degrees * Math.PI) / 180;
 /** Easing that starts fast and slows down as the angle reaches a right one. */
 export const easeLogarithmic = (angle: number): number => Math.log10(Math.sin(angle) * 9 + 1);
 
+/** Moves by the same amount all the time, which the engine calculates in whole numbers. */
+const STEADY = null;
 /** How far each value has moved, from 0 to 1 or beyond. */
 interface Progress {
-  readonly x: number;
-  readonly y: number;
-  readonly size: number;
+  readonly x: number | typeof STEADY;
+  readonly y: number | typeof STEADY;
+  readonly size: number | typeof STEADY;
 }
 /** Easing by the operand of opcode 73. `angle` grows from 0 to the angle of opcode 72. */
-function ease(easing: number, angle: number, linear: number): Progress {
-  const all = (value: number): Progress => ({x: value, y: value, size: value});
+function ease(easing: number, angle: number): Progress {
+  const all = (value: Progress['x']): Progress => ({x: value, y: value, size: value});
   switch (easing) {
     case 0:
       return all(easeLogarithmic(angle));
@@ -23,11 +25,11 @@ function ease(easing: number, angle: number, linear: number): Progress {
       return all(Math.cos(angle));
     // The next two swing along one axis and come back.
     case 4:
-      return {x: linear, y: Math.sin(2 * angle), size: Math.sin(angle)};
+      return {x: STEADY, y: Math.sin(2 * angle), size: Math.sin(angle)};
     case 5:
       return {x: Math.sin(2 * angle), y: Math.sin(angle), size: Math.sin(angle)};
     default:
-      return all(linear);
+      return all(STEADY);
   }
 }
 const SWINGS_DOWN = 4;
@@ -176,15 +178,18 @@ export class SpriteTween {
     const from = this.place(this.from),
       to = this.place(this.to);
     const angle = radians(Math.trunc((elapsed * this.angle) / duration));
-    const {x, y, size} = ease(this.easing, angle, elapsed / duration);
-    const mix = (key: keyof SpritePlacement, factor: number): number =>
-      Math.trunc((to[key] - from[key]) * factor + from[key]);
+    const {x, y, size} = ease(this.easing, angle);
+    const steady = (start: number, end: number): number =>
+      start + Math.trunc(((end - start) * elapsed) / duration);
+    const mix = (start: number, end: number, progress: Progress['x']): number =>
+      progress === STEADY ? steady(start, end) : Math.trunc((end - start) * progress + start);
     this.current = {
-      x: mix('x', x),
-      y: mix('y', y),
-      width: mix('width', size),
-      height: mix('height', size),
-      alpha: from.alpha + Math.trunc(((to.alpha - from.alpha) * elapsed) / duration),
+      // The centre is rounded, not the left edge, which may be negative.
+      x: mix(this.from.x, this.to.x, x) - this.halfWidth,
+      y: mix(from.y, to.y, y),
+      width: mix(from.width, to.width, size),
+      height: mix(from.height, to.height, size),
+      alpha: steady(from.alpha, to.alpha),
     };
   }
 }

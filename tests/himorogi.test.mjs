@@ -1327,6 +1327,25 @@ const sprite = (name, x) => [
   ...[0x13, 8, 1, 100, ...u16(x), ...u16(0)],
 ];
 
+test('a moving sprite rounds its centre, also when its left edge is off the screen', () => {
+  // The centre is eased to 639.3 and 612.2. A steady movement rounds the way it has come, which is
+  // 0.8 and then 19.6.
+  for (const [easing, places] of [
+    [1, [639, 612]],
+    [3, [640, 621]],
+  ]) {
+    const tween = new SpriteTween();
+    tween.picture = {width: 1280, height: 720};
+    tween.setStart(view(movement.from(640, 0, 255)));
+    tween.setEnd(view(movement.to(600, 0, 255, 1000, easing)));
+    tween.start(0);
+    tween.update(20, false);
+    const first = tween.current.x;
+    tween.update(490, false);
+    assert.deepEqual([first, tween.current.x], [places[0] - 640, places[1] - 640]);
+  }
+});
+
 test('a swinging movement returns to where it began on one axis', () => {
   for (const [easing, middle, end] of [
     [4, [80, 200], [180, 0]],
