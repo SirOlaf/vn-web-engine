@@ -1,8 +1,14 @@
 import type {HimorogiConfig} from '../config.js';
 import type {HimorogiRevision} from '../revision.js';
-import type {HimorogiHost, HimorogiImage, HimorogiTextLayer} from './host.js';
+import type {ChoicePictures} from './choice.js';
+import {
+  loadPicture,
+  type HimorogiHost,
+  type HimorogiImage,
+  type HimorogiTextLayer,
+} from './host.js';
 import type {HimorogiInput} from './input.js';
-import {layoutLine, MessageLayout, RUBY_SIZE, type PlacedGlyph} from './text-layout.js';
+import {layoutLine, LINE_PITCH, MessageLayout, RUBY_SIZE, type PlacedGlyph} from './text-layout.js';
 
 export type WindowCommand =
   | 'hide'
@@ -45,28 +51,25 @@ const WAIT_FRAMES = 29,
   WAIT_FRAME_MS = 50;
 const VERTICAL_START = 1200;
 
-interface Pictures {
+interface Pictures extends ChoicePictures {
   frame: HimorogiImage;
   menu: HimorogiImage;
   notices: HimorogiImage;
   gauge: HimorogiImage;
   wait: HimorogiImage;
-  select: HimorogiImage;
-  flower: HimorogiImage;
 }
 
 /** The message window, its text, its buttons and the lily gauge (0x1001FCA0, 0x10020EE0). */
 export class MessageWindow {
-  /** Drawn now; a scene change takes over what the script requested. */
   shown = false;
-  requested = false;
   /** Window opacity during a fade, 0 to 255. */
   fade: number | null = null;
   private pictures: Pictures | null = null;
   private background: HimorogiImage | null = null;
   /** 0 is the normal window; others are pages of vertical text. */
   private style = 0;
-  private text: HimorogiTextLayer;
+  /** Created by `select`, in the size of the style. */
+  private text!: HimorogiTextLayer;
   private readonly ruby: HimorogiTextLayer;
   private readonly speaker: HimorogiTextLayer;
   private pageX = VERTICAL_START;
@@ -80,7 +83,6 @@ export class MessageWindow {
     private readonly config: HimorogiConfig,
     private readonly revision: HimorogiRevision,
   ) {
-    this.text = host.createTextLayer(640, 200);
     // Ruby above the first line lies outside the text layer.
     this.ruby = host.createTextLayer(1280, 720);
     this.speaker = host.createTextLayer(640, 200);
@@ -100,28 +102,18 @@ export class MessageWindow {
       image('click_wait'),
       image('select_p'),
       image('flower'),
+      this.select(0),
     ]);
-    this.pictures = {
-      frame: frame!,
-      menu: menu!,
-      notices: notices!,
-      gauge: gauge!,
-      wait: wait!,
-      select: select!,
-      flower: flower!,
-    };
-    await this.select(0);
+    this.pictures = {frame, menu, notices, gauge, wait, select, flower};
   }
   /** Pictures the choice screen shares. */
-  get choicePictures(): {select: HimorogiImage; flower: HimorogiImage} {
+  get choicePictures(): ChoicePictures {
     return this.pictures!;
   }
 
   /** Opcode B6 (0x1001F480). */
   async select(style: number): Promise<void> {
-    const name = `system/window${style || ''}.png`;
-    this.background = await this.host.loadImage(name);
-    if (!this.background) this.host.diagnostic(`Missing picture ${name}`);
+    this.background = await loadPicture(this.host, `system/window${style || ''}.png`);
     this.style = style;
     this.text = style ? this.host.createTextLayer(1280, 720) : this.host.createTextLayer(640, 200);
     this.clearPage();
@@ -160,10 +152,10 @@ export class MessageWindow {
     this.writeName(name);
     this.write(new MessageLayout(message, false).rest());
   }
-  /** Vertical pages keep their text and continue in the next column. */
-  endMessage(layout: MessageLayout, fast: boolean): void {
-    if (!this.style || fast) this.clearText();
-    if (this.style && !fast) this.pageX = layout.x - 42;
+  /** Vertical pages keep the text that was shown and continue in the next column. */
+  endMessage(layout?: MessageLayout): void {
+    if (this.style && layout) this.pageX = layout.x - LINE_PITCH;
+    else this.clearText();
   }
   private writeName(name: Uint8Array): void {
     for (const glyph of layoutLine(name, 16, 6)) this.speaker.add(glyph, 0);
@@ -176,18 +168,23 @@ export class MessageWindow {
 
   update(
     input: HimorogiInput,
-    state: {choosing: boolean; voice: boolean; skip: boolean; auto: boolean; forward: boolean},
+    state: {voice: boolean; skip: boolean; auto: boolean; forward: boolean},
   ): WindowCommand | null {
     this.hovered = BUTTONS.find(({area}) => input.inside(area)) ?? null;
     const {command} = this.hovered ?? {};
     if (
       (command === 'skip' && state.skip) ||
       (command === 'auto' && state.auto) ||
-      (command === 'forward' && (state.choosing || !state.forward)) ||
+      (command === 'forward' && !state.forward) ||
       (command === 'voice' && !state.voice)
     )
       this.hovered = null;
     return this.hovered && input.left ? this.hovered.command : null;
+  }
+
+  /** Opacity of the window's background, 0 to 255. */
+  get opacity(): number {
+    return Math.trunc((255 * this.config.windowOpacity) / 100);
   }
 
   draw(state: {
@@ -200,7 +197,7 @@ export class MessageWindow {
     if (!this.shown || !this.pictures) return;
     const {canvas} = this.host;
     const {frame, menu} = this.pictures;
-    const opacity = Math.trunc((255 * this.config.windowOpacity) / 100);
+    const {opacity} = this;
     if (this.style) {
       if (this.background)
         canvas.draw(this.background, 0, 0, 1280, 720, 0, 0, 1280, 720, this.fade ?? opacity);

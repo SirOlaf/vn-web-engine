@@ -1,4 +1,3 @@
-import {encodeCp932Unit} from '../../../text/cp932.js';
 import type {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
 import type {HimorogiCanvas, HimorogiImage, HimorogiTextLayer} from '../runtime/host.js';
 import type {PlacedGlyph} from '../runtime/text-layout.js';
@@ -11,11 +10,15 @@ function context2d(canvas: HTMLCanvasElement, alpha: boolean): CanvasRenderingCo
 
 /** A picture backed by something a canvas can draw. */
 export class BrowserPicture implements HimorogiImage {
-  constructor(
-    readonly source: ImageBitmap | HTMLCanvasElement,
-    readonly width = source.width,
-    readonly height = source.height,
-  ) {}
+  readonly width: number;
+  readonly height: number;
+  /** Nothing is on it, so drawing it changes nothing. */
+  blank = false;
+
+  constructor(readonly source: ImageBitmap | HTMLCanvasElement) {
+    this.width = source.width;
+    this.height = source.height;
+  }
 }
 
 /**
@@ -56,7 +59,8 @@ export class BrowserCanvas implements HimorogiCanvas {
     sourceHeight: number,
     alpha = 255,
   ): void {
-    if (alpha <= 0 || !width || !height || !(image instanceof BrowserPicture)) return;
+    if (alpha <= 0 || !width || !height || !(image instanceof BrowserPicture) || image.blank)
+      return;
     this.context.globalAlpha = Math.min(255, alpha) / 255;
     this.context.drawImage(
       image.source,
@@ -85,10 +89,13 @@ export class BrowserCanvas implements HimorogiCanvas {
     this.capturedContext.drawImage(this.element, 0, 0);
   }
   drawCaptured(alpha: number): void {
-    this.context.globalAlpha = Math.max(0, Math.min(255, alpha)) / 255;
+    this.context.globalAlpha = alpha / 255;
     this.context.drawImage(this.captured, 0, 0);
   }
 }
+
+/** Code of the full-width space. */
+const SPACE = 0x8140;
 
 /** A text layer: glyph cells overwrite what is below them, as in 0x10002310 of D3D9Font. */
 export class BrowserTextLayer extends BrowserPicture implements HimorogiTextLayer {
@@ -103,19 +110,21 @@ export class BrowserTextLayer extends BrowserPicture implements HimorogiTextLaye
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    super(canvas, width, height);
+    super(canvas);
     this.context = context2d(canvas, true);
+    this.blank = true;
   }
 
   clear(): void {
+    if (this.blank) return;
     this.context.clearRect(0, 0, this.width, this.height);
+    this.blank = true;
   }
 
   add(glyph: PlacedGlyph, color: number): void {
-    if (glyph.text === '\u3000') return;
-    const code = encodeCp932Unit(glyph.text.charCodeAt(0));
-    const cell = this.rasterizer.rasterize(code, glyph.size, 0, false, false, glyph.vertical);
-    if (!cell.width || !cell.height) return;
+    const {code, size, vertical} = glyph;
+    if (code === SPACE) return;
+    const cell = this.rasterizer.rasterize(code, size, 0, false, false, vertical);
     const image = this.context.createImageData(cell.width, cell.height);
     const {data} = image;
     for (let i = 0, o = 0; i < cell.levels.length; i++, o += 4) {
@@ -126,5 +135,6 @@ export class BrowserTextLayer extends BrowserPicture implements HimorogiTextLaye
       data[o + 3] = Math.max(0, cell.levels[i]! * 4 - 1);
     }
     this.context.putImageData(image, glyph.x, glyph.y);
+    this.blank = false;
   }
 }

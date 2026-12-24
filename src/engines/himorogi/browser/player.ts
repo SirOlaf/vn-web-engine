@@ -7,11 +7,11 @@ import {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
 import type {YuvFrame} from '../../../video/frame.js';
 import {YuvRenderer} from '../../../video/renderer.js';
 import {StreamMovieVoice} from '../../../video/stream-voice.js';
-import type {HimorogiConfig} from '../config.js';
+import {CONFIG_FILE, HimorogiConfig} from '../config.js';
 import type {HimorogiFiles} from '../files.js';
 import type {HimorogiRevision} from '../revision.js';
 import {FRAME_RATE, HimorogiGame} from '../runtime/game.js';
-import type {HimorogiHost, HimorogiImage, HimorogiSound} from '../runtime/host.js';
+import type {HimorogiHost, HimorogiSound} from '../runtime/host.js';
 import {BrowserCanvas, BrowserPicture, BrowserTextLayer} from './canvas.js';
 
 const WIDTH = 1280,
@@ -21,14 +21,22 @@ const FRAME_MS = 1000 / FRAME_RATE;
 const PICTURE_CACHE = 48;
 const FACE = 'ＭＳ 明朝';
 
+/** Frees a decoded picture now rather than when it is collected. */
+function closePicture(picture: BrowserPicture | null): void {
+  if (picture?.source instanceof ImageBitmap) picture.source.close();
+}
+
+/** Where saves are kept, by file name. */
+export interface HimorogiSaveStorage {
+  read(name: string): Promise<Uint8Array | null>;
+  write(name: string, bytes: Uint8Array): Promise<void>;
+}
+
 export interface HimorogiBrowserPlayerOptions {
   readonly files: HimorogiFiles;
   readonly revision: HimorogiRevision;
-  readonly config: HimorogiConfig;
+  readonly saves: HimorogiSaveStorage;
   readonly document: Document;
-  /** Created and resumed inside the Play gesture; the player closes it. */
-  readonly audioContext: AudioContext;
-  saveConfig(bytes: Uint8Array): void;
   /** Tells the player about something without stopping the game. */
   notice(message: string): void;
   diagnostic(message: string): void;
@@ -36,31 +44,35 @@ export interface HimorogiBrowserPlayerOptions {
   exit(error?: unknown): void;
 }
 
-/** Browser panel for a Himorogi game: canvas, movie layer, input and Web Audio output. */
+/**
+ * Browser panel for a Himorogi game: canvas, movie layer, input and Web Audio output. Create
+ * and start it inside the click that starts the game, or browsers keep the audio silent.
+ */
 export class HimorogiBrowserPlayer {
   readonly panel: HTMLElement;
   readonly game: HimorogiGame;
   private readonly canvas: HTMLCanvasElement;
   private readonly movieCanvas: HTMLCanvasElement;
-  private readonly context: AudioContext;
+  private readonly config = new HimorogiConfig();
+  private readonly context = new AudioContext();
   private readonly frame: BrowserCanvas;
   private readonly audio: BrowserAudioTransport;
   private readonly soundPaths: string[] = [];
-  private readonly pictures = new Map<string, Promise<HimorogiImage | null>>();
+  private readonly pictures = new Map<string, Promise<BrowserPicture | null>>();
   private readonly abort = new AbortController();
   private readonly touch = new TouchMouse();
   private touchButtons = 0;
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastTouch = -Infinity;
   private movieRenderer: YuvRenderer | null = null;
   private skipMovie: (() => void) | null = null;
+  /** A movie covers the game. */
+  private movieShown = false;
   private animation = 0;
   private clock = 0;
   private started = false;
 
   constructor(private readonly options: HimorogiBrowserPlayerOptions) {
     const {document} = options;
-    this.context = options.audioContext;
     this.panel = document.createElement('section');
     this.panel.className = 'live-player';
     this.panel.style.position = 'relative';
@@ -82,7 +94,7 @@ export class HimorogiBrowserPlayer {
       const {sampleRate, planes, frames} = await decodeVorbis(bytes);
       return {sampleRate, channels: [...planes], sampleCount: frames};
     }, this.context);
-    this.game = new HimorogiGame(this.host(), options.revision, options.config);
+    this.game = new HimorogiGame(this.host(), options.revision, this.config);
     this.bindInput();
   }
 
@@ -91,13 +103,18 @@ export class HimorogiBrowserPlayer {
     this.started = true;
     void this.audio.unlock().catch(() => {});
     this.canvas.focus({preventScroll: true});
-    this.game.start().then(
+    this.load().then(
       () => {
         this.clock = performance.now();
         this.animate();
       },
       (error: unknown) => this.stop(error),
     );
+  }
+
+  private async load(): Promise<void> {
+    this.config.restore(await this.options.saves.read(CONFIG_FILE));
+    await this.game.start();
   }
 
   private animate(): void {
@@ -113,7 +130,7 @@ export class HimorogiBrowserPlayer {
         this.game.frame(this.clock);
         advanced = true;
       }
-      if (advanced && !this.abort.signal.aborted) this.game.draw();
+      if (advanced && !this.movieShown && !this.abort.signal.aborted) this.game.draw();
     } catch (error) {
       this.stop(error);
     }
@@ -134,7 +151,10 @@ export class HimorogiBrowserPlayer {
       createTextLayer: (width, height) => new BrowserTextLayer(document, rasterizer, width, height),
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),
       playMovie: (path, skippable) => this.playMovie(path, skippable),
-      saveConfig: (bytes) => this.options.saveConfig(bytes),
+      saveConfig: (bytes) =>
+        void this.options.saves.write(CONFIG_FILE, bytes.slice()).catch((error: unknown) => {
+          this.options.notice(error instanceof Error ? error.message : String(error));
+        }),
       unavailable: (command) =>
         this.options.notice(`The ${command.replace('-', ' ')} screen is not available yet.`),
       diagnostic: (message) => this.options.diagnostic(message),
@@ -143,7 +163,7 @@ export class HimorogiBrowserPlayer {
     };
   }
 
-  private picture(path: string): Promise<HimorogiImage | null> {
+  private picture(path: string): Promise<BrowserPicture | null> {
     const key = path.toLowerCase();
     let picture = this.pictures.get(key);
     // Reinserting keeps the most recently used pictures last.
@@ -159,11 +179,11 @@ export class HimorogiBrowserPlayer {
     }
     return picture;
   }
-  private async decode(path: string): Promise<HimorogiImage | null> {
+  private async decode(path: string): Promise<BrowserPicture | null> {
     const bytes = await this.options.files.read(path);
     if (!bytes) return null;
     const type = path.endsWith('.png') ? 'image/png' : 'image/bmp';
-    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], {type}), {
+    const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], {type}), {
       colorSpaceConversion: 'none',
     });
     return new BrowserPicture(bitmap);
@@ -208,17 +228,13 @@ export class HimorogiBrowserPlayer {
     }
     const voice = new StreamMovieVoice(this.context, await workerSourceOf(source));
     let shown: YuvFrame | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
     try {
       voice.pause(false);
       await new Promise<void>((resolve, reject) => {
-        const finish = (): void => {
-          clearInterval(timer);
-          this.skipMovie = null;
-          resolve();
-        };
-        const timer = setInterval(() => {
+        timer = setInterval(() => {
           try {
-            if (this.abort.signal.aborted) return finish();
+            if (this.abort.signal.aborted) return resolve();
             const snapshot = voice.snapshot();
             const info = voice.metadata;
             if (info && snapshot.frame && snapshot.frame !== shown) {
@@ -228,15 +244,14 @@ export class HimorogiBrowserPlayer {
               this.movieRenderer ??= new YuvRenderer(this.movieCanvas);
               this.movieRenderer.draw(snapshot.frame);
               this.movieCanvas.style.display = '';
+              this.movieShown = true;
             }
-            if (snapshot.status === 6) finish();
+            if (snapshot.status === 6) resolve();
           } catch (error) {
-            clearInterval(timer);
-            this.skipMovie = null;
-            reject(error instanceof Error ? error : new Error(String(error)));
+            reject(error);
           }
         }, 16);
-        if (skippable) this.skipMovie = finish;
+        if (skippable) this.skipMovie = resolve;
       });
       if (this.abort.signal.aborted) return false;
       if (shown && this.movieRenderer) {
@@ -249,8 +264,11 @@ export class HimorogiBrowserPlayer {
       this.options.diagnostic(`Movie ${path}: ${error instanceof Error ? error.message : error}`);
       return false;
     } finally {
+      clearInterval(timer);
+      this.skipMovie = null;
       voice.dispose();
       this.movieCanvas.style.display = 'none';
+      this.movieShown = false;
     }
   }
 
@@ -269,7 +287,6 @@ export class HimorogiBrowserPlayer {
   }
 
   private drainTouch(): void {
-    this.lastTouch = performance.now();
     const {input} = this.game;
     // Sampling repeats the last frame once the queue is empty.
     for (let i = 0; i < 16; i++) {
@@ -364,8 +381,7 @@ export class HimorogiBrowserPlayer {
           if (!event.repeat) this.press('left');
         } else if (event.key === ' ') {
           event.preventDefault();
-          // Space is the right button while a message is shown (0x1000BF20).
-          if (!event.repeat && this.game.snapshot().mode === 'message') this.press('right');
+          if (!event.repeat) this.game.pressSpace();
         } else if (event.key === 'Escape' && this.skipMovie) this.skipMovie();
       },
       {signal},
@@ -397,6 +413,8 @@ export class HimorogiBrowserPlayer {
     this.touch.clear();
     this.skipMovie?.();
     this.game.dispose();
+    for (const picture of this.pictures.values()) void picture.then(closePicture, () => {});
+    this.pictures.clear();
     this.movieRenderer?.dispose();
     this.audio.dispose();
   }

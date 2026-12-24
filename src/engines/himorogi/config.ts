@@ -1,5 +1,7 @@
 import {byteDataView} from '../../core/binary.js';
 
+/** Name of the configuration in the save storage; it also holds the player's progress. */
+export const CONFIG_FILE = 'CONFIG.DAT';
 /** Size of `save/config.dat` in every known volume. */
 export const CONFIG_SIZE = 68308;
 
@@ -21,8 +23,13 @@ export class HimorogiConfig {
   constructor(stored?: Uint8Array | null) {
     this.bytes = new Uint8Array(CONFIG_SIZE);
     this.view = byteDataView(this.bytes);
+    this.reset();
+    this.restore(stored);
+  }
+
+  /** Takes over a saved configuration; a file of another size is not one. */
+  restore(stored?: Uint8Array | null): void {
     if (stored?.length === CONFIG_SIZE) this.bytes.set(stored);
-    else this.reset();
   }
 
   /** Defaults of 0x10008470. */

@@ -1,9 +1,7 @@
-import type {HimorogiHost, HimorogiImage} from './host.js';
+import type {HimorogiCredits} from '../revision.js';
+import {loadPicture, type HimorogiHost, type HimorogiImage} from './host.js';
 import type {HimorogiInput} from './input.js';
 
-const PAGES = 16,
-  PAGES_PER_BACKGROUND = 5,
-  BACKGROUNDS = 3;
 const WHITE = 0xffffff;
 
 /** Opacities change linearly from the first to the second value. */
@@ -16,17 +14,17 @@ interface Stage {
 }
 
 /** The sequence of 0x10013D00: pages fade over a background, which changes behind white. */
-function timeline(): Stage[] {
+function timeline({pages, pagesPerBackground, backgrounds}: HimorogiCredits): Stage[] {
   const stages: Stage[] = [];
-  for (let page = 0; page < PAGES; page++) {
-    const background = Math.min(BACKGROUNDS - 1, Math.floor(page / PAGES_PER_BACKGROUND));
-    const last = page === PAGES - 1;
+  for (let page = 0; page < pages; page++) {
+    const background = Math.min(backgrounds - 1, Math.floor(page / pagesPerBackground));
+    const last = page === pages - 1;
     const add = (
       duration: number,
       pageAlpha: readonly [number, number],
       whiteAlpha: readonly [number, number] = [0, 0],
     ): void => void stages.push({duration, background, page, pageAlpha, whiteAlpha});
-    if (page === background * PAGES_PER_BACKGROUND) add(2500, [0, 0], [255, 0]);
+    if (page === background * pagesPerBackground) add(2500, [0, 0], [255, 0]);
     add(1200, [0, 255]);
     if (last) {
       add(10000, [255, 255]);
@@ -35,7 +33,7 @@ function timeline(): Stage[] {
     }
     add(6000, [255, 255]);
     add(1200, [255, 0]);
-    if (page + 1 === (background + 1) * PAGES_PER_BACKGROUND && background < BACKGROUNDS - 1)
+    if (page + 1 === (background + 1) * pagesPerBackground && background < backgrounds - 1)
       add(2000, [0, 0], [0, 255]);
   }
   return stages;
@@ -45,32 +43,28 @@ const number = (value: number): string => `${value}`.padStart(2, '0');
 
 /** The credits of mode 39 (0x10013BA0). */
 export class CreditsScreen {
-  private readonly stages = timeline();
+  private readonly stages: readonly Stage[];
   private stage = 0;
   private started: number | null = null;
   private progress = 0;
 
   private constructor(
     private readonly host: HimorogiHost,
+    credits: HimorogiCredits,
     private readonly backgrounds: readonly (HimorogiImage | null)[],
     private readonly pages: readonly (HimorogiImage | null)[],
-  ) {}
+  ) {
+    this.stages = timeline(credits);
+  }
 
-  static async load(host: HimorogiHost): Promise<CreditsScreen> {
+  static async load(host: HimorogiHost, credits: HimorogiCredits): Promise<CreditsScreen> {
     const load = (count: number, path: (index: number) => string) =>
-      Promise.all(
-        Array.from({length: count}, async (_, i) => {
-          const name = path(i + 1);
-          const image = await host.loadImage(name);
-          if (!image) host.diagnostic(`Missing picture ${name}`);
-          return image;
-        }),
-      );
+      Promise.all(Array.from({length: count}, (_, i) => loadPicture(host, path(i + 1))));
     const [backgrounds, pages] = await Promise.all([
-      load(BACKGROUNDS, (i) => `system/creditbase${number(i)}.bmp`),
-      load(PAGES, (i) => `system/credit${number(i)}.png`),
+      load(credits.backgrounds, (i) => `system/creditbase${number(i)}.bmp`),
+      load(credits.pages, (i) => `system/credit${number(i)}.png`),
     ]);
-    return new CreditsScreen(host, backgrounds, pages);
+    return new CreditsScreen(host, credits, backgrounds, pages);
   }
 
   /** Returns true once the credits are over or skipped. */

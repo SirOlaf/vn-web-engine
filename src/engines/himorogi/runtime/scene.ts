@@ -1,8 +1,8 @@
 import {ByteView} from '../../../core/binary.js';
 import {SpriteTween, type SpritePlacement} from './tween.js';
-import type {HimorogiCanvas, HimorogiHost, HimorogiImage} from './host.js';
+import {loadPicture, type HimorogiCanvas, type HimorogiHost, type HimorogiImage} from './host.js';
 
-export const SPRITES = 10;
+const SPRITES = 10;
 
 /** One of the ten sprite slots. */
 export class Sprite {
@@ -54,8 +54,9 @@ export class Sprite {
   }
 
   private rest(): void {
-    this.drawn = {...this.tween.end(), alpha: 255};
-    if (this.tween.end().alpha === 0) {
+    const end = this.tween.end();
+    this.drawn = {...end, alpha: 255};
+    if (end.alpha === 0) {
       this.name = '';
       this.image = null;
     }
@@ -111,12 +112,8 @@ export class Scene {
 
   /** Loads everything the script requested. Nothing on screen changes until it is applied. */
   async prepare(): Promise<() => void> {
-    const image = async (folder: string, name: string): Promise<HimorogiImage | null> => {
-      if (!name) return null;
-      const loaded = await this.host.loadImage(`${folder}/${name}`);
-      if (!loaded) this.host.diagnostic(`Missing picture ${folder}/${name}`);
-      return loaded;
-    };
+    const image = async (folder: string, name: string): Promise<HimorogiImage | null> =>
+      name ? loadPicture(this.host, `${folder}/${name}`) : null;
     const changesBackground = this.color !== null || this.background !== '';
     const [background, face, ...sprites] = await Promise.all([
       this.color === null ? image('bgimage', this.background) : null,
@@ -124,8 +121,8 @@ export class Scene {
       ...this.sprites.map((sprite) => image('fgimage', sprite.name)),
     ]);
     return () => {
-      if (changesBackground) this.shown = {image: background ?? null, color: this.color};
-      this.faceImage = face ?? null;
+      if (changesBackground) this.shown = {image: background, color: this.color};
+      this.faceImage = face;
       this.sprites.forEach((sprite, i) => {
         sprite.image = sprites[i] ?? null;
         sprite.visible = sprite.image !== null;

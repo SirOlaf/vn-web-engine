@@ -1,7 +1,17 @@
 import type {ByteSource} from '../../core/source.js';
 import {IgaArchive, igaNameKey} from '../../formats/himorogi/iga.js';
 
-/** Finds an installation file by its lower-case path with forward slashes. */
+/** An installation path as lookups take it: relative, lower case, forward slashes. */
+export function himorogiPathKey(path: string): string {
+  return igaNameKey(
+    path
+      .split(/[\\/]+/)
+      .filter((segment) => segment && segment !== '.')
+      .join('/'),
+  );
+}
+
+/** Finds an installation file by its `himorogiPathKey`. */
 export type HimorogiFileLookup = (path: string) => ByteSource | undefined;
 
 /** Resources by native path: `bgm/bgm01.ogg` is `bgm01.ogg` in `bgm.iga`. */

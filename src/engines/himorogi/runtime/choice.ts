@@ -1,10 +1,10 @@
-import type {HimorogiHost} from './host.js';
+import type {HimorogiHost, HimorogiImage} from './host.js';
 import type {HimorogiInput} from './input.js';
-import type {MessageWindow} from './message-window.js';
 import {layoutLine} from './text-layout.js';
+import {radians} from './tween.js';
 
 /** Areas of the options: left, top, right, bottom (0x10022940). */
-const AREAS = [
+export const AREAS = [
   [132, 186, 1039, 260],
   [229, 264, 1136, 338],
   [325, 342, 1232, 416],
@@ -16,6 +16,11 @@ const PETALS = 48,
   PETAL_FRAME_MS = 33;
 /** Colour of an option the player has taken before. */
 const TAKEN = 0xff0080;
+
+export interface ChoicePictures {
+  readonly select: HimorogiImage;
+  readonly flower: HimorogiImage;
+}
 
 interface Petal {
   kind: number;
@@ -36,7 +41,7 @@ export class ChoiceScreen {
 
   constructor(
     private readonly host: HimorogiHost,
-    private readonly window: MessageWindow,
+    private readonly pictures: ChoicePictures,
     readonly choice: number,
     options: readonly {readonly text: Uint8Array}[],
     private readonly taken: readonly boolean[],
@@ -111,7 +116,7 @@ export class ChoiceScreen {
   draw(): void {
     if (!this.ready) return;
     const {canvas} = this.host;
-    const {select, flower} = this.window.choicePictures;
+    const {select, flower} = this.pictures;
     this.texts.forEach((_, i) => {
       const [x, y] = AREAS[i]!;
       canvas.draw(select, x, y, WIDTH, HEIGHT, 0, 0, WIDTH, HEIGHT);
@@ -132,7 +137,7 @@ export class ChoiceScreen {
           0,
           32,
           32,
-          Math.trunc(Math.sin((petal.angle * Math.PI) / 180) * 255),
+          Math.trunc(Math.sin(radians(petal.angle)) * 255),
         );
       }
       canvas.draw(select, x, y, WIDTH, HEIGHT, 0, HEIGHT, WIDTH, HEIGHT);

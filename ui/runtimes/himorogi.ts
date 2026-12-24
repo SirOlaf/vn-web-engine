@@ -1,7 +1,9 @@
 import {BlobSource, type ByteSource} from '../../src/core/source.js';
-import {HimorogiBrowserPlayer} from '../../src/engines/himorogi/browser/player.js';
-import {HimorogiConfig} from '../../src/engines/himorogi/config.js';
-import {HimorogiFiles} from '../../src/engines/himorogi/files.js';
+import {
+  HimorogiBrowserPlayer,
+  type HimorogiSaveStorage,
+} from '../../src/engines/himorogi/browser/player.js';
+import {HimorogiFiles, himorogiPathKey} from '../../src/engines/himorogi/files.js';
 import {himorogiSelectedPath} from '../../src/engines/himorogi/installation-markers.js';
 import {identifyHimorogi, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {BrowserPageFullscreenHost} from '../../src/platform/browser-page-fullscreen.js';
@@ -10,7 +12,7 @@ import type {InstallationSelection} from '../../src/platform/installation-picker
 import {IndexedDbStore} from '../../src/platform/store.js';
 import {mountFullscreenControls} from '../player/fullscreen.js';
 import {mountGameViewer} from '../player/game-viewer.js';
-import {activeHimorogiGame, HIMOROGI_CONFIG, himorogiGame} from '../player/himorogi-library.js';
+import {activeHimorogiGame, himorogiGame} from '../player/himorogi-library.js';
 import {mountInstallationControls} from '../player/installation-controls.js';
 import {rememberLastPlayed} from '../player/last-played.js';
 import {setRuntimeState, subscribeSaveBusy} from '../player/runtime-state.js';
@@ -59,20 +61,11 @@ function closeInstallation(): void {
   activeHimorogiGame.set(null);
 }
 
-/** Installation paths as the engine looks them up: relative, lower case, forward slashes. */
-function pathKey(path: string): string {
-  return path
-    .split(/[\\/]+/)
-    .filter((segment) => segment && segment !== '.')
-    .join('/')
-    .replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
-
 async function loadInstallation(cached: CachedInstallation): Promise<void> {
   closeInstallation();
   selectedInstallation = null;
   const byPath = new Map<string, ByteSource>(
-    cached.files.map(({path, source}) => [pathKey(path), source]),
+    cached.files.map(({path, source}) => [himorogiPathKey(path), source]),
   );
   const library = byPath.get('plugin/script.dll');
   if (!library)
@@ -111,7 +104,7 @@ const installationControls = mountInstallationControls({
   choose: element<HTMLButtonElement>('choose'),
   input: element<HTMLInputElement>('files'),
   current: () => selectedInstallation,
-  canonicalPath: pathKey,
+  canonicalPath: himorogiPathKey,
   selectedPath: himorogiSelectedPath,
   busy: () => busy || started || saveBusy,
   setBusy: (value) => {
@@ -143,27 +136,19 @@ function stopped(error?: unknown): void {
   updateControls();
 }
 
-async function run({files, revision, saves}: Installation): Promise<void> {
-  // Browsers only let audio start inside the click, before anything is awaited.
-  const audioContext = new AudioContext();
-  void audioContext.resume().catch(() => {});
-  let config: HimorogiConfig;
-  try {
-    config = new HimorogiConfig((await saves.snapshot()).get(HIMOROGI_CONFIG));
-  } catch (error) {
-    void audioContext.close();
-    throw error;
-  }
+function storage(store: IndexedDbStore): HimorogiSaveStorage {
+  return {
+    read: async (name) => (await store.snapshot()).get(name) ?? null,
+    write: (name, bytes) => store.update((records) => void records.set(name, bytes)),
+  };
+}
+
+function run({files, revision, saves}: Installation): void {
   player = new HimorogiBrowserPlayer({
     files,
     revision,
-    config,
+    saves: storage(saves),
     document,
-    audioContext,
-    saveConfig: (bytes) => {
-      const stored = bytes.slice();
-      void saves.update((records) => void records.set(HIMOROGI_CONFIG, stored)).catch(report);
-    },
     notice: report,
     diagnostic: (message) => console.warn(`[Himorogi] ${message}`),
     exit: stopped,
@@ -180,7 +165,11 @@ play.onclick = () => {
   if (!installation || busy || saveBusy || started) return;
   started = true;
   updateControls();
-  run(installation).catch(stopped);
+  try {
+    run(installation);
+  } catch (error) {
+    stopped(error);
+  }
 };
 subscribeSaveBusy((value) => {
   saveBusy = value;

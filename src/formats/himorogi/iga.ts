@@ -1,4 +1,5 @@
-import {SliceSource, type ByteSource} from '../../core/source.js';
+import {BinaryReader} from '../../core/binary.js';
+import {readsFreshBytes, SliceSource, type ByteSource} from '../../core/source.js';
 import {decodeCp932} from '../../text/cp932.js';
 
 export interface IgaEntry {
@@ -10,22 +11,15 @@ export interface IgaEntry {
 
 const HEADER = 16;
 
-/** Reads the variable-length integers of an archive index: 7 bits a byte, high bits first. */
-class IndexReader {
-  constructor(
-    private readonly bytes: Uint8Array,
-    public position: number,
-  ) {}
-  next(): number {
-    let value = 0;
-    for (;;) {
-      const byte = this.bytes[this.position++];
-      if (byte === undefined) throw new RangeError('Truncated IGA index');
-      // Multiplication keeps values above 31 bits exact.
-      value = value * 128 + byte;
-      if (byte & 1) return Math.floor(value / 2);
-      if (value > Number.MAX_SAFE_INTEGER / 256) throw new Error('Invalid IGA index');
-    }
+/** Reads a variable-length integer of an archive index: 7 bits a byte, high bits first. */
+function readInteger(reader: BinaryReader): number {
+  let value = 0;
+  for (;;) {
+    const byte = reader.u8();
+    // Multiplication keeps values above 31 bits exact.
+    value = value * 128 + byte;
+    if (byte & 1) return Math.floor(value / 2);
+    if (value > Number.MAX_SAFE_INTEGER / 256) throw new Error('Invalid IGA index');
   }
 }
 
@@ -67,10 +61,8 @@ export class IgaArchive {
     return this.byName.get(igaNameKey(name)) ?? null;
   }
 
-  async read(entry: IgaEntry, signal?: AbortSignal): Promise<Uint8Array> {
-    const bytes = new Uint8Array(await this.source.read(entry.offset, entry.size, signal));
-    decodeIga(bytes, 0, this.complemented);
-    return bytes;
+  read(entry: IgaEntry): Promise<Uint8Array> {
+    return this.open(entry).read(0, entry.size);
   }
 
   /** Random access to one decoded entry. */
@@ -91,29 +83,39 @@ class IgaEntrySource implements ByteSource {
     this.size = source.size;
   }
   async read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-    const bytes = new Uint8Array(await this.source.read(offset, length, signal));
+    const read = await this.source.read(offset, length, signal);
+    const bytes = readsFreshBytes(this.source) ? read : new Uint8Array(read);
     decodeIga(bytes, offset, this.complemented);
     return bytes;
   }
 }
 
-/** Removes the key from `bytes`, which start at `offset` of their entry, in place. */
+/**
+ * Removes the key from `bytes`, which start at `offset` of their entry, in place. The key
+ * repeats every 256 bytes, so whole words are decoded at once. A fresh array starts at the
+ * beginning of its buffer, where words are aligned.
+ */
 function decodeIga(bytes: Uint8Array, offset: number, complemented: boolean): void {
   const flip = complemented ? 0xff : 0;
-  for (let i = 0; i < bytes.length; i++) bytes[i]! ^= ((offset + i + 2) & 0xff) ^ flip;
+  const key = Uint8Array.from({length: 256}, (_, i) => ((offset + i + 2) & 0xff) ^ flip);
+  const keyWords = new Uint32Array(key.buffer);
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2);
+  for (let i = 0; i < words.length; i++) words[i]! ^= keyWords[i & 63]!;
+  for (let i = words.length * 4; i < bytes.length; i++) bytes[i]! ^= key[i & 0xff]!;
 }
 
 function parseIndex(bytes: Uint8Array, size: number): IgaEntry[] {
-  const reader = new IndexReader(bytes, HEADER);
-  const tableLength = reader.next();
+  const reader = new BinaryReader(bytes);
+  reader.position = HEADER;
+  const next = (): number => readInteger(reader);
+  const tableLength = next();
   const tableEnd = reader.position + tableLength;
   const table: {name: number; offset: number; size: number}[] = [];
-  while (reader.position < tableEnd)
-    table.push({name: reader.next(), offset: reader.next(), size: reader.next()});
-  const nameLength = reader.next();
+  while (reader.position < tableEnd) table.push({name: next(), offset: next(), size: next()});
+  const nameLength = next();
   const namesEnd = reader.position + nameLength;
   const names: number[] = [];
-  while (reader.position < namesEnd) names.push(reader.next());
+  while (reader.position < namesEnd) names.push(next());
   return table.map((entry, i) => {
     const end = table[i + 1]?.name ?? names.length;
     const offset = namesEnd + entry.offset;

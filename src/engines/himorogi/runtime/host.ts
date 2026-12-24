@@ -65,3 +65,10 @@ export interface HimorogiHost {
   ended(): void;
   random(): number;
 }
+
+/** Loads a picture and reports it when the installation does not have it. */
+export async function loadPicture(host: HimorogiHost, path: string): Promise<HimorogiImage | null> {
+  const image = await host.loadImage(path);
+  if (!image) host.diagnostic(`Missing picture ${path}`);
+  return image;
+}

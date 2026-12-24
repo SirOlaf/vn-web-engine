@@ -1,6 +1,7 @@
 import type {ByteView} from '../../../core/binary.js';
+import {radians} from './tween.js';
 
-const sine = (degrees: number): number => Math.sin((degrees * 3.141592653589793) / 180);
+const sine = (degrees: number): number => Math.sin(radians(degrees));
 
 /** Screen shake of opcode 50 (0x1002A9B0): the picture moves along a diagonal. */
 export class Shake {

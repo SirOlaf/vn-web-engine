@@ -1,8 +1,8 @@
 # Himorogi engine map
 
 Himorogi is Innocent Grey's Direct3D 9 engine. The four FLOWERS volumes use it. This
-document describes its file formats, script machine, scene model and save data, as a
-reference for a web implementation. No implementation exists yet.
+document describes its file formats, script machine, scene model and save data, as the
+reference for the implementation in `src/engines/himorogi/`.
 
 Addresses refer to `plugin/Script.dll` of FLOWERS -Le volume sur printemps- unless a
 volume is named. Offsets written `state+N` and `scene+N` are into the two heap objects

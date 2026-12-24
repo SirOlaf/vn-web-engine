@@ -10,9 +10,10 @@ import {readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {BlobSource} from '../dist/core/source.js';
 import {HimorogiConfig} from '../dist/engines/himorogi/config.js';
-import {HimorogiFiles} from '../dist/engines/himorogi/files.js';
+import {HimorogiFiles, himorogiPathKey} from '../dist/engines/himorogi/files.js';
 import {identifyHimorogi} from '../dist/engines/himorogi/revision.js';
-import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {AREAS} from '../dist/engines/himorogi/runtime/choice.js';
+import {FRAME_RATE, HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
 
@@ -20,7 +21,7 @@ const [root, option = '0'] = process.argv.slice(2);
 if (!root) throw new Error('Pass the game folder.');
 const sources = new Map();
 for (const name of await readdir(root, {recursive: true})) {
-  const key = name.replaceAll('\\', '/').toLowerCase();
+  const key = himorogiPathKey(name);
   if (/\.(iga|dll)$/.test(key))
     sources.set(key, new BlobSource(await openAsBlob(join(root, name))));
 }
@@ -87,12 +88,8 @@ const game = new HimorogiGame(
   new HimorogiConfig(),
 );
 await game.start();
-const AREAS = [
-  [500, 200],
-  [600, 280],
-  [700, 380],
-  [400, 140],
-];
+/** The middle of an option. */
+const middle = ([left, top, right, bottom]) => [(left + right) >> 1, (top + bottom) >> 1];
 let messages = 0,
   last = -1,
   choosing = false;
@@ -100,15 +97,15 @@ while (!ended && visited.length < 500) {
   const {mode, message} = game.snapshot();
   if (mode === 'choice') {
     if (!choosing) choices++;
-    game.input.move(...AREAS[Number(option)]);
+    game.input.move(...middle(AREAS[Number(option)]));
     // The first option stands in for one the choice does not offer.
-    if (frames % 200 === 199) game.input.move(...AREAS[0]);
+    if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
   }
   choosing = mode === 'choice';
   if (message !== last) messages++;
   last = message;
   if (mode !== 'script' && mode !== 'loading' && frames % 2) game.input.press('left');
-  game.frame((now += 1000 / 55));
+  game.frame((now += 1000 / FRAME_RATE));
   game.input.release();
   frames++;
   if (mode === 'loading') await new Promise((resolve) => setImmediate(resolve));

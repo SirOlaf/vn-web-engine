@@ -1,9 +1,10 @@
 import {ByteView} from '../../../core/binary.js';
-import {decodeCp932} from '../../../text/cp932.js';
+import {decodeCp932Code} from '../../../text/cp932.js';
 
 /** One character placed on a text layer. */
 export interface PlacedGlyph {
-  readonly text: string;
+  /** Double-byte CP932 code. */
+  readonly code: number;
   readonly x: number;
   readonly y: number;
   readonly size: number;
@@ -30,6 +31,7 @@ export class MessageLayout {
   private marks = 0;
   private rubyX = 0;
   private rubyY = 0;
+  private readonly view: ByteView;
 
   constructor(
     private readonly bytes: Uint8Array,
@@ -39,6 +41,7 @@ export class MessageLayout {
   ) {
     this.x = x;
     this.y = y;
+    this.view = new ByteView(bytes);
   }
 
   get size(): number {
@@ -72,7 +75,7 @@ export class MessageLayout {
       this.marks = 0;
     }
     if (this.lineBytes > LINE_BYTES) {
-      if (HANGING.has(this.character())) this.place(placed);
+      if (HANGING.has(String.fromCharCode(decodeCp932Code(this.code())))) this.place(placed);
       // A finished vertical page keeps its position for the following message.
       if (!this.vertical || !this.done) this.newLine();
       else this.lineBytes = 0;
@@ -87,17 +90,14 @@ export class MessageLayout {
     return placed;
   }
 
-  private code(): number {
-    return this.index + 1 < this.bytes.length ? new ByteView(this.bytes).u16(this.index) : 0;
-  }
   /** Messages store every character in two bytes. */
-  private character(): string {
-    return decodeCp932(this.bytes.subarray(this.index, this.index + 2));
+  private code(): number {
+    return this.index + 1 < this.bytes.length ? this.view.u16(this.index) : 0;
   }
   private place(placed: PlacedGlyph[]): void {
     const {x, y, size, vertical} = this;
     if (this.done) return;
-    placed.push({text: this.character(), x, y, size, vertical});
+    placed.push({code: this.code(), x, y, size, vertical});
     if (vertical) this.y += size;
     else this.x += size;
     this.index += 2;
@@ -117,20 +117,19 @@ export class MessageLayout {
   private ruby(placed: PlacedGlyph[]): void {
     let end = this.bytes.indexOf(RUBY_END, this.index);
     if (end < 0) end = this.bytes.length;
-    const ruby = this.bytes.subarray(this.index, end);
+    const length = end - this.index;
     const {vertical} = this;
     const start = vertical ? this.rubyY - 12 : this.rubyX;
     const stop = vertical ? this.y : this.x;
-    let along =
-      start + ((stop - start) >> 1) - 6 * Math.trunc(ruby.length / 2) + (vertical ? 14 : 0);
+    let along = start + ((stop - start) >> 1) - 6 * Math.trunc(length / 2) + (vertical ? 14 : 0);
     const x = this.rubyX + 24,
       y = this.rubyY - 12;
-    for (let i = 0; i + 1 < ruby.length; i += 2) {
-      const text = decodeCp932(ruby.subarray(i, i + 2));
+    for (let i = 0; i + 1 < length; i += 2) {
+      const code = this.view.u16(this.index + i);
       placed.push(
         vertical
-          ? {text, x, y: along, size: RUBY_SIZE, vertical}
-          : {text, x: along, y, size: RUBY_SIZE, vertical},
+          ? {code, x, y: along, size: RUBY_SIZE, vertical}
+          : {code, x: along, y, size: RUBY_SIZE, vertical},
       );
       along += RUBY_SIZE;
     }
@@ -141,13 +140,8 @@ export class MessageLayout {
 /** A single line of full-width text, such as a name or a choice. */
 export function layoutLine(bytes: Uint8Array, x: number, y: number): PlacedGlyph[] {
   const placed: PlacedGlyph[] = [];
+  const view = new ByteView(bytes);
   for (let i = 0; i + 1 < bytes.length; i += 2, x += 26)
-    placed.push({
-      text: decodeCp932(bytes.subarray(i, i + 2)),
-      x,
-      y,
-      size: 26,
-      vertical: false,
-    });
+    placed.push({code: view.u16(i), x, y, size: 26, vertical: false});
   return placed;
 }

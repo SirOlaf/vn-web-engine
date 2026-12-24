@@ -11,7 +11,7 @@ export interface GlyphCoverage {
 }
 
 /** CSS font families for a native face name, with common Japanese fallbacks. */
-export function gdiFontFamilies(nativeName: string): string {
+function gdiFontFamilies(nativeName: string): string {
   const serif = /明朝|mincho/i.test(nativeName);
   const names = serif
     ? [nativeName, 'MS Mincho', 'ＭＳ 明朝', 'Noto Serif JP', 'Hiragino Mincho ProN', 'Yu Mincho']

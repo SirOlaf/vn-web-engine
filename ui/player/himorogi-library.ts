@@ -1,6 +1,6 @@
 import {writable} from 'svelte/store';
-import {CONFIG_SIZE} from '../../src/engines/himorogi/config.js';
-import type {HimorogiRevision} from '../../src/engines/himorogi/revision.js';
+import {CONFIG_FILE, CONFIG_SIZE} from '../../src/engines/himorogi/config.js';
+import {HIMOROGI_REVISIONS, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {IndexedDbStore} from '../../src/platform/store.js';
 
 export interface HimorogiActiveGame {
@@ -8,17 +8,12 @@ export interface HimorogiActiveGame {
   readonly namespace: readonly string[];
 }
 
-/** The configuration also holds read messages, seen pictures and cleared routes. */
-export const HIMOROGI_CONFIG = 'CONFIG.DAT';
-
-export function himorogiGame(revision: Pick<HimorogiRevision, 'id' | 'title'>): HimorogiActiveGame {
+export function himorogiGame(revision: HimorogiRevision): HimorogiActiveGame {
   return {title: revision.title, namespace: ['himorogi', revision.id]};
 }
 
 /** Every supported volume keeps its own save folder. */
-export const HIMOROGI_GAMES: readonly HimorogiActiveGame[] = [
-  himorogiGame({id: 'printemps', title: 'FLOWERS -Le volume sur printemps-'}),
-];
+export const HIMOROGI_GAMES: readonly HimorogiActiveGame[] = HIMOROGI_REVISIONS.map(himorogiGame);
 
 /** The installation opened in the player, for the save file controls. */
 export const activeHimorogiGame = writable<HimorogiActiveGame | null>(null);
@@ -49,9 +44,9 @@ export function writeHimorogiSave(
   name: string,
   bytes: Uint8Array,
 ): Promise<void> {
-  if (name.toUpperCase() !== HIMOROGI_CONFIG || bytes.length !== CONFIG_SIZE)
+  if (name.toUpperCase() !== CONFIG_FILE || bytes.length !== CONFIG_SIZE)
     throw new Error('Choose the config.dat file of the game’s save folder.');
   return withSaves(game, (store) =>
-    store.update((records) => void records.set(HIMOROGI_CONFIG, bytes.slice())),
+    store.update((records) => void records.set(CONFIG_FILE, bytes.slice())),
   );
 }

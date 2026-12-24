@@ -10,7 +10,7 @@ import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
 import {InstallationSelectionFiles} from '../dist/platform/installation-picker.js';
-import {encodeCp932} from '../dist/text/cp932.js';
+import {decodeCp932Code, encodeCp932} from '../dist/text/cp932.js';
 
 const ascii = (text) => [...text].map((c) => c.charCodeAt(0));
 const u16 = (value) => [value & 0xff, (value >> 8) & 0xff];
@@ -124,10 +124,11 @@ test('script records carry their operands and strings', () => {
   assert.throws(() => readScriptRecord(script.subarray(0, 5), 0), RangeError);
 });
 
+const character = ({code}) => String.fromCharCode(decodeCp932Code(code));
 const lines = (glyphs) => {
   const rows = new Map();
-  for (const {text, x, y} of glyphs)
-    rows.set(y, `${rows.get(y) ?? ''}${x === 0 ? '|' : ''}${text}`);
+  for (const glyph of glyphs)
+    rows.set(glyph.y, `${rows.get(glyph.y) ?? ''}${glyph.x === 0 ? '|' : ''}${character(glyph)}`);
   return [...rows.values()];
 };
 
@@ -148,7 +149,7 @@ test('ruby is centred over its base text and does not advance the line', () => {
   const placed = new MessageLayout(encodeCp932('<漢字<かんじ>だ'), false).rest();
   const ruby = placed.filter(({size}) => size === 12);
   assert.deepEqual(
-    ruby.map(({text, x, y}) => [text, x, y]),
+    ruby.map((glyph) => [character(glyph), glyph.x, glyph.y]),
     [
       ['か', 8, -12],
       ['ん', 20, -12],
@@ -156,7 +157,7 @@ test('ruby is centred over its base text and does not advance the line', () => {
     ],
   );
   assert.deepEqual(
-    placed.filter(({size}) => size === 26).map(({text, x}) => [text, x]),
+    placed.filter(({size}) => size === 26).map((glyph) => [character(glyph), glyph.x]),
     [
       ['漢', 0],
       ['字', 26],
@@ -234,6 +235,7 @@ const REVISION = {
   gauge: [32, 255],
   movies: {1: 'video/op.mpg'},
   pictures: [['bg.bmp']],
+  credits: {pages: 16, pagesPerBackground: 5, backgrounds: 3, music: 'eds'},
 };
 
 /** Runs scripts in a host without output. `step` advances native frames. */
@@ -360,7 +362,7 @@ test('an unseen opening ends fast-forwarding even when movies are disabled', asy
       'start.s': [
         ...op.number(1),
         ...op.message('あ'),
-        ...[0xb2, 8, 0, 0, ...u32(0)],
+        ...op.movie(),
         ...op.wait(60000),
         ...op.end(),
       ],

@@ -1,3 +1,14 @@
+import {sha256} from '../../core/sha256.js';
+
+/** The credits: pages shown in turn over backgrounds that change every few pages. */
+export interface HimorogiCredits {
+  readonly pages: number;
+  readonly pagesPerBackground: number;
+  readonly backgrounds: number;
+  /** Track in `bgm.iga`, without its extension. */
+  readonly music: string;
+}
+
 /**
  * An engine revision: one build of `plugin/Script.dll`, which holds the script machine and
  * every screen of a volume. The other plugins are identical in all known volumes.
@@ -13,6 +24,7 @@ export interface HimorogiRevision {
   readonly movies: Readonly<Record<number, string>>;
   /** Gallery pictures: up to ten variants of each (0x1006E160). */
   readonly pictures: readonly (readonly string[])[];
+  readonly credits: HimorogiCredits;
 }
 
 const PRINTEMPS_PICTURES: readonly (readonly string[])[] = [
@@ -79,8 +91,11 @@ const REVISIONS: Readonly<Record<string, HimorogiRevision>> = {
     gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
     pictures: PRINTEMPS_PICTURES,
     movies: {1: 'video/op.mpg', 2: 'video/uro_op2.mpg'},
+    credits: {pages: 16, pagesPerBackground: 5, backgrounds: 3, music: 'eds'},
   },
 };
+
+export const HIMOROGI_REVISIONS: readonly HimorogiRevision[] = Object.values(REVISIONS);
 
 /** Volumes whose engine revision is documented but not implemented. */
 const KNOWN: Readonly<Record<string, string>> = {
@@ -91,9 +106,7 @@ const KNOWN: Readonly<Record<string, string>> = {
 
 /** Selects the revision by the SHA-256 of `plugin/Script.dll`. */
 export async function identifyHimorogi(scriptLibrary: Uint8Array): Promise<HimorogiRevision> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new Uint8Array(scriptLibrary)),
-  );
+  const digest = await sha256(scriptLibrary);
   const prefix = Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
   const revision = REVISIONS[prefix];
   if (revision) return revision;

@@ -9,7 +9,7 @@ export interface SpritePlacement {
   alpha: number;
 }
 
-const radians = (degrees: number): number => (degrees * 3.141592653589793) / 180;
+export const radians = (degrees: number): number => (degrees * Math.PI) / 180;
 
 /** A sprite movement, prepared by opcodes 72 and 73 and started by 74 (0x100224B0). */
 export class SpriteTween {
