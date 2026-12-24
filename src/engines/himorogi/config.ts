@@ -194,7 +194,7 @@ export class HimorogiConfig {
   isCleared(flag: number): boolean {
     return this.bytes[CLEAR_FLAGS + flag] === 1;
   }
-  /** The credits can be skipped. */
+  /** The credits can be skipped, and the samples of the voices change. */
   get routeCleared(): boolean {
     return this.isCleared(1);
   }
@@ -205,7 +205,7 @@ export class HimorogiConfig {
   }
   /** Everything that finishes the volume is cleared, which changes the logos and the title. */
   hasFinished({completion}: Pick<HimorogiRevision, 'completion'>): boolean {
-    return completion ? this.bytes[COMPLETED] !== 0 : this.isCleared(1);
+    return completion ? this.bytes[COMPLETED] !== 0 : this.routeCleared;
   }
   /** Opcode 57 records that the volume is finished, where a volume has such a flag. */
   recordCompletion({completion}: Pick<HimorogiRevision, 'completion'>): void {

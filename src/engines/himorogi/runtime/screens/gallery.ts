@@ -1,16 +1,10 @@
 import type {HimorogiImage} from '../host.js';
-import type {PictureArea} from '../../revision.js';
+import type {GalleryButtons} from '../../revision.js';
 import {blit, PageScreen, type Rect, type ScreenContext} from './screen.js';
 
 const TITLE_AREA: Rect = [1041, 650, 1158, 685],
   CLOSE_AREA: Rect = [1194, 650, 1231, 685];
 
-/** Where a page of the extras keeps the pictures of its two buttons. */
-export interface GalleryButtons {
-  /** "Return to the title", lit. The pressed picture is 36 pixels below. */
-  readonly title: PictureArea;
-  readonly close: PictureArea;
-}
 /** Both buttons in the place and size most pages have them. */
 export const exitButtons = (y: number): GalleryButtons => ({
   title: [0, y, 117, 35],

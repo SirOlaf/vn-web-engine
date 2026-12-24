@@ -160,12 +160,16 @@ export class MessageWindow {
   }
   /** Counts a message that fast-forwarding passed, which `resumePage` shows. */
   passMessage(): void {
-    if (this.style) this.pageMessages++;
+    if (this.resumesPage) this.pageMessages++;
   }
   /** Shows the messages of the page again, after which the next one follows. */
   resumePage(messages: readonly Uint8Array[]): void {
+    if (!this.resumesPage) return;
     this.clearPage();
     if (messages.length) this.endMessage(this.restore(messages, new Uint8Array()));
+  }
+  private get resumesPage(): boolean {
+    return this.style !== 0 && this.revision.resumesPages;
   }
   private writeName(name: Uint8Array, y = 6): void {
     for (const glyph of layoutLine(name, 16, y)) this.speaker.add(glyph, 0);
@@ -178,11 +182,11 @@ export class MessageWindow {
 
   update(
     input: HimorogiInput,
-    /** Buttons that do nothing now. */
-    disabled: ReadonlySet<WindowCommand>,
+    /** Whether a button does nothing now. */
+    isDisabled: (command: WindowCommand) => boolean,
   ): WindowCommand | null {
     this.hovered = this.menu.buttons.find(({area}) => input.inside(area)) ?? null;
-    if (this.hovered && disabled.has(this.hovered.command)) this.hovered = null;
+    if (this.hovered && isDisabled(this.hovered.command)) this.hovered = null;
     return this.hovered && input.left ? this.hovered.command : null;
   }
 

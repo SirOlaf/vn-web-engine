@@ -523,7 +523,7 @@ position is the record after the message, or the `1C` record of the choice. The 
 solid colour and the loop flag of channel 1 are not in the file.
 
 From Été the name fields shrink to 128 bytes, except those of the backlog, so each volume needs its own
-layout. `ETE_SAVE` in `save-data.ts` has the places of Été's (`0x10016C60` of Été). Saves written with
+layout. `SAVE` in `volumes/ete.ts` has the places of Été's (`0x10016C60` of Été). Saves written with
 it load in the original (**Checked**). The block contains more than that of Printemps:
 
 | Offset    | Type      | Content                                                                     |

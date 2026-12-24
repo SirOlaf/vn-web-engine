@@ -34,6 +34,8 @@ const SUPERSAMPLE = 8;
 const SUPERSAMPLE_LIMIT = 512;
 /** Canvas size at which a face's metrics are measured. */
 const PROBE_SIZE = 256;
+/** Ascent of MS Gothic and MS Mincho for a size of 1: winAscent is 220 and winDescent 36 of 256 units. */
+export const MS_FONT_ASCENT = 220 / 256;
 
 /** A face as CreateFont sees it: `size` is the cell height, ascent plus descent. */
 interface CanvasFace {
@@ -102,8 +104,7 @@ export class CanvasGlyphRasterizer {
     face =
       Number.isFinite(cell) && cell > 0
         ? {families, design, em: PROBE_SIZE / cell, ascent: above / cell}
-        : // MS Gothic's winAscent and winDescent are 220 and 36 of 256 units.
-          {families, design, em: 1, ascent: 220 / 256};
+        : {families, design, em: 1, ascent: MS_FONT_ASCENT};
     this.known.set(name, face);
     return face;
   }

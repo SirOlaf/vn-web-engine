@@ -1,7 +1,6 @@
 import {ByteView, byteDataView} from '../../core/binary.js';
 import {BMP_HEADER_SIZE, encodeBmp32} from '../../formats/bmp.js';
 import {decodeCp932, encodeCp932} from '../../text/cp932.js';
-import {isOptionLine} from './runtime/backlog.js';
 
 export const SLOTS_PER_PAGE = 10;
 /** The slot of `savedataNN.dat` that holds the quick save. */
@@ -24,6 +23,20 @@ export interface BacklogLine {
   readonly name: Uint8Array;
   /** Voice file without its extension, or empty. */
   readonly voice: string;
+}
+/** `※　` and `　※`: marks around an option the player has taken. */
+const BEFORE_OPTION = [0x81, 0xa6, 0x81, 0x40],
+  AFTER_OPTION = [0x81, 0x40, 0x81, 0xa6];
+/** The line of an option the player has taken. */
+export function optionLine(option: Uint8Array): BacklogLine {
+  return {
+    text: new Uint8Array([...BEFORE_OPTION, ...option, ...AFTER_OPTION]),
+    name: new Uint8Array(),
+    voice: '',
+  };
+}
+export function isOptionLine({text}: BacklogLine): boolean {
+  return text[0] === BEFORE_OPTION[0] && text[1] === BEFORE_OPTION[1];
 }
 
 /** Position, size and opacity of a sprite, in pixels and 0 to 255. */
@@ -55,12 +68,7 @@ export interface SavedSprite {
   readonly y: number;
   readonly scale: number;
   /** Where it is drawn. A sprite that waits for its movement has no size. */
-  readonly drawn: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
+  readonly drawn: Omit<SpritePlacement, 'alpha'>;
   readonly picture: {readonly width: number; readonly height: number};
   /** Its movement, where a save keeps it. */
   readonly movement: SavedMovement | null;
@@ -103,7 +111,7 @@ export interface ChoiceState {
 }
 
 /** Everything a save restores: a snapshot of the scenario, not a point to replay it from. */
-export interface SaveState extends ChoiceState {
+export interface ScenarioState extends ChoiceState {
   /** What the game waited for. Anything else resumes the script at its position. */
   readonly mode: 'message' | 'choice' | 'script';
   readonly windowStyle: number;
@@ -115,19 +123,23 @@ export interface SaveState extends ChoiceState {
   readonly levels: readonly [bgm: number, effect: number];
   /** The choices taken so far, the latest last. */
   readonly history: readonly ChoiceState[];
+}
+export interface SaveState extends ScenarioState {
   readonly date: SaveDate;
 }
 
 /** The scenario when it was captured. It gets its date when it is written. */
 export interface Snapshot {
-  readonly state: Omit<SaveState, 'date'>;
+  readonly state: ScenarioState;
   /** RGBA pixels from the top row, `THUMBNAIL_WIDTH` by `THUMBNAIL_HEIGHT`. */
   readonly thumbnail: Uint8ClampedArray;
 }
 
-const SPRITES = 10,
-  VARIABLES = 256,
-  OPTIONS = 4,
+export const SPRITES = 10,
+  VARIABLES = 256;
+/** Bytes of an array with a value for every sprite. */
+const SPRITE_ARRAY = SPRITES * 4;
+const OPTIONS = 4,
   OPTION = 128,
   MESSAGE = 256,
   BACKLOG = 256,
@@ -157,6 +169,8 @@ interface ChoiceOffsets {
   readonly optionTarget: number;
   readonly choice: number;
   readonly options: number;
+  /** A history does not keep movements. */
+  readonly movement?: MovementOffsets;
 }
 /** Arrays of a value for every sprite. */
 interface MovementOffsets {
@@ -197,131 +211,11 @@ export interface SaveLayout {
     readonly interface: number;
     readonly date: number;
   };
-  readonly movement?: MovementOffsets;
   /** Percentages of both volumes, and whether the music loops. */
   readonly levels?: number;
   /** The choices taken: their number, and arrays with an element for each of them. */
   readonly history?: {readonly count: number; readonly length: number; readonly at: ChoiceOffsets};
 }
-
-/** 0x100176E0. */
-export const PRINTEMPS_SAVE: SaveLayout = {
-  size: 207152,
-  name: 256,
-  place: 2,
-  drawnArrays: 8,
-  at: {
-    position: 0,
-    mode: 4,
-    background: 5,
-    sprites: 0x105,
-    face: 0xb05,
-    script: 0xc05,
-    message: 0xc85,
-    speaker: 0xd85,
-    variables: 0xe08,
-    window: 0x1208,
-    x: 0x120a,
-    y: 0x121e,
-    scale: 0x1232,
-    drawn: 0x123c,
-    count: 0x14d4,
-    text: 0x14d8,
-    names: 0x114d8,
-    voices: 0x214d8,
-    solid: 0x314de,
-    chapter: 0x314df,
-    bgm: 0x314e1,
-    effects: 0x315e1,
-    page: 0x32704,
-    choiceStage: 0x32708,
-    optionText: 0x3270a,
-    optionTarget: 0x3290c,
-    choice: 0x3291c,
-    options: 0x3291d,
-    interface: 0x3291e,
-    date: 0x32924,
-  },
-};
-/** 0x10016C60 of Été. */
-export const ETE_SAVE: SaveLayout = {
-  size: 486316,
-  name: 128,
-  place: 4,
-  drawnArrays: 9,
-  at: {
-    position: 0,
-    mode: 4,
-    background: 5,
-    sprites: 0x85,
-    face: 0x585,
-    script: 0x605,
-    message: 0x685,
-    speaker: 0x785,
-    variables: 0x808,
-    window: 0xc08,
-    x: 0xc0c,
-    y: 0xc34,
-    scale: 0xc5c,
-    drawn: 0xc68,
-    count: 0x1164,
-    text: 0x1168,
-    names: 0x11168,
-    voices: 0x21168,
-    solid: 0x3116e,
-    chapter: 0x3116f,
-    bgm: 0x31171,
-    effects: 0x311f1,
-    page: 0x312f4,
-    choiceStage: 0x312f8,
-    optionText: 0x312fa,
-    optionTarget: 0x314fc,
-    choice: 0x3150c,
-    options: 0x3150d,
-    interface: 0x3150e,
-    date: 0x76ba0,
-  },
-  movement: {
-    active: 0xdd0,
-    halfWidth: 0xe04,
-    prepared: 0xe2c,
-    endless: 0xe38,
-    repeat: 0xe60,
-    angle: 0xe88,
-    from: 0xeb0,
-    easing: 0xf78,
-    to: 0xf84,
-    duration: 0x104c,
-    current: 0x1074,
-  },
-  levels: 0x31514,
-  history: {
-    count: 0x3151d,
-    length: 64,
-    at: {
-      position: 0x31520,
-      background: 0x31620,
-      sprites: 0x33620,
-      face: 0x47620,
-      script: 0x49620,
-      variables: 0x4b620,
-      solid: 0x5b620,
-      x: 0x5b660,
-      y: 0x5c060,
-      scale: 0x5ca60,
-      optionText: 0x5cce0,
-      optionTarget: 0x64ce0,
-      choice: 0x650e0,
-      options: 0x65120,
-      drawn: 0x65160,
-      bgm: 0x6ab60,
-      effects: 0x6cb60,
-      message: 0x70b60,
-      speaker: 0x74b60,
-      chapter: 0x76b60,
-    },
-  },
-};
 
 /**
  * The fields of a choice in a block. In a history, every field is an array for its `length`
@@ -360,11 +254,12 @@ class ChoiceBlock {
   }
   /** One of the arrays at `drawn`; the arrays of a history each hold all of its choices. */
   private drawn(array: number, sprite: number): number {
-    return this.sprite(this.at.drawn + array * SPRITES * 4 * this.length, sprite);
+    return this.sprite(this.at.drawn + array * SPRITE_ARRAY * this.length, sprite);
   }
 
   write(state: ChoiceState): void {
     const {at, index, layout, bytes, data} = this;
+    const {movement: moves} = at;
     const {name: size, place} = layout;
     data.setUint32(at.position + index * 4, state.position, true);
     this.text(at.background + index * size, state.background, size);
@@ -375,13 +270,14 @@ class ChoiceBlock {
     state.variables.forEach((value, i) =>
       data.setInt32(at.variables + (index * VARIABLES + i) * 4, value, true),
     );
-    state.sprites.forEach(({name, x, y, scale, drawn, picture}, i) => {
+    state.sprites.forEach(({name, x, y, scale, drawn, picture, movement}, i) => {
       const slot = index * SPRITES + i;
       this.text(at.sprites + slot * size, name, size);
       const set = place === 2 ? data.setInt16.bind(data) : data.setInt32.bind(data);
       set(at.x + slot * place, x, true);
       set(at.y + slot * place, y, true);
       data.setInt8(at.scale + slot, scale);
+      if (moves && movement) writeMovement(bytes, moves, i, movement);
       if (!name) return;
       const {width, height} = picture;
       [drawn.x, drawn.y, drawn.width, drawn.height, 0, 0, width, height, 255]
@@ -423,13 +319,13 @@ class ChoiceBlock {
           scale: view.i8(at.scale + slot),
           drawn: {x: drawn(0), y: drawn(1), width: drawn(2), height: drawn(3)},
           picture: {width: drawn(6), height: drawn(7)},
-          movement: null,
+          movement: at.movement ? readMovement(view, at.movement, i) : null,
         };
       }),
       face: this.string(at.face + index * size, size),
       message: this.raw(at.message + index * MESSAGE, MESSAGE),
       speaker: this.raw(at.speaker + index * 128, 128),
-      variables: Int32Array.from({length: VARIABLES}, (_, i) =>
+      variables: new Int32Array(VARIABLES).map((_, i) =>
         view.i32(at.variables + (index * VARIABLES + i) * 4),
       ),
       backlog,
@@ -470,20 +366,17 @@ function writeMovement(
   set(at.angle, angle);
   set(at.duration, duration);
   PLACEMENT.forEach((key, i) => {
-    set(at.from + i * 40, from[key]);
-    set(at.to + i * 40, to[key]);
-    if (active) set(at.current + i * 40, from[key] - (key === 'x' ? halfWidth : 0));
+    set(at.from + i * SPRITE_ARRAY, from[key]);
+    set(at.to + i * SPRITE_ARRAY, to[key]);
+    if (active) set(at.current + i * SPRITE_ARRAY, from[key] - (key === 'x' ? halfWidth : 0));
   });
 }
 function readMovement(view: ByteView, at: MovementOffsets, sprite: number): SavedMovement {
   const get = (offset: number): number => view.i32(offset + sprite * 4);
-  const [from, to] = [at.from, at.to].map((offset) => ({
-    x: get(offset),
-    y: get(offset + 40),
-    width: get(offset + 80),
-    height: get(offset + 120),
-    alpha: get(offset + 160),
-  }));
+  const placement = (offset: number): SpritePlacement => {
+    const value = (array: number): number => get(offset + array * SPRITE_ARRAY);
+    return {x: value(0), y: value(1), width: value(2), height: value(3), alpha: value(4)};
+  };
   return {
     active: view.u8(at.active + sprite) !== 0,
     prepared: view.u8(at.prepared + sprite) !== 0,
@@ -492,8 +385,8 @@ function readMovement(view: ByteView, at: MovementOffsets, sprite: number): Save
     angle: get(at.angle),
     halfWidth: get(at.halfWidth),
     easing: view.u8(at.easing + sprite),
-    from: from!,
-    to: to!,
+    from: placement(at.from),
+    to: placement(at.to),
     duration: get(at.duration),
   };
 }
@@ -509,7 +402,7 @@ export function encodeSave(
   bytes.set(bitmap);
   const block = bytes.subarray(bitmap.length);
   const view = byteDataView(block);
-  const {at, movement, levels, history} = layout;
+  const {at, levels, history} = layout;
   const current = new ChoiceBlock(block, layout, at);
   current.write(state);
   block[at.mode] = {message: MODE_MESSAGE, choice: MODE_CHOICE, script: 2}[state.mode];
@@ -526,10 +419,6 @@ export function encodeSave(
   // The window, its copy for the next scene, two flags nothing reads, and one that is always set.
   block.set([shown, 0, shown, 0, 1], at.interface);
   state.date.forEach((value, i) => view.setUint16(at.date + i * 2, value, true));
-  if (movement)
-    state.sprites.forEach((sprite, i) => {
-      if (sprite.movement) writeMovement(block, movement, i, sprite.movement);
-    });
   if (levels !== undefined) {
     state.levels.forEach((level, i) => view.setUint32(levels + i * 4, level, true));
     block[levels + 8] = state.bgmLoops ? 1 : 0;
@@ -579,7 +468,7 @@ export function decodeSave(
   const parts = split(bytes, layout);
   if (!parts) return null;
   const {thumbnail, block} = parts;
-  const {at, movement, levels, history} = layout;
+  const {at, levels, history} = layout;
   const current = new ChoiceBlock(block, layout, at);
   const {view} = current;
   const count = Math.min(BACKLOG, view.u32(at.count));
@@ -590,16 +479,11 @@ export function decodeSave(
     name: current.raw(at.names + i * MESSAGE, MESSAGE),
     voice: current.string(at.voices + i * MESSAGE, MESSAGE),
   }));
-  const state = current.read(backlog);
   const taken = history ? Math.min(history.length, view.u8(history.count)) : 0;
   return {
     thumbnail,
     state: {
-      ...state,
-      sprites: state.sprites.map((sprite, i) => ({
-        ...sprite,
-        movement: movement ? readMovement(view, movement, i) : null,
-      })),
+      ...current.read(backlog),
       mode: mode === MODE_MESSAGE ? 'message' : mode === MODE_CHOICE ? 'choice' : 'script',
       windowStyle: view.u8(at.window),
       windowShown: view.u8(at.interface) !== 0,

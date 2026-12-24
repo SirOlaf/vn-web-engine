@@ -1,4 +1,4 @@
-import type {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
+import {MS_FONT_ASCENT, type CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
 import type {HimorogiCanvas, HimorogiImage, HimorogiTextLayer} from '../runtime/host.js';
 import type {PlacedGlyph} from '../runtime/text-layout.js';
 
@@ -103,11 +103,6 @@ export class BrowserCanvas implements HimorogiCanvas {
   }
 }
 
-/**
- * Ascent of the fonts for a size of 1. The engine places the baseline of a turned glyph, which is
- * its upper edge, this far below its position.
- */
-const ASCENT = 220 / 256;
 /** Code of the full-width space. */
 const SPACE = 0x8140;
 
@@ -148,7 +143,8 @@ export class BrowserTextLayer extends BrowserPicture implements HimorogiTextLaye
       // 65 grey levels become opacities 0, 3, 7, ... 255 (0x1000FC40).
       data[o + 3] = Math.max(0, cell.levels[i]! * 4 - 1);
     }
-    const drop = vertical ? Math.round(ASCENT * size) : 0;
+    // The engine places the baseline of a turned glyph, its upper edge, an ascent below its position.
+    const drop = vertical ? Math.round(MS_FONT_ASCENT * size) : 0;
     this.context.putImageData(image, glyph.x, glyph.y + drop);
     this.blank = false;
   }

@@ -1,5 +1,5 @@
-import {ETE_SAVE} from '../save-data.js';
 import type {HimorogiRevision} from '../revision.js';
+import type {SaveLayout} from '../save-data.js';
 
 const PICTURES: readonly (readonly string[])[] = [
   ['ev01a.bmp'],
@@ -68,13 +68,104 @@ const PICTURES: readonly (readonly string[])[] = [
   ['cut15a.bmp'],
 ];
 
-const ENDINGS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/** 0x10016C60 of Été. */
+const SAVE: SaveLayout = {
+  size: 486316,
+  name: 128,
+  place: 4,
+  drawnArrays: 9,
+  at: {
+    position: 0,
+    mode: 4,
+    background: 5,
+    sprites: 0x85,
+    face: 0x585,
+    script: 0x605,
+    message: 0x685,
+    speaker: 0x785,
+    variables: 0x808,
+    window: 0xc08,
+    x: 0xc0c,
+    y: 0xc34,
+    scale: 0xc5c,
+    drawn: 0xc68,
+    count: 0x1164,
+    text: 0x1168,
+    names: 0x11168,
+    voices: 0x21168,
+    solid: 0x3116e,
+    chapter: 0x3116f,
+    bgm: 0x31171,
+    effects: 0x311f1,
+    page: 0x312f4,
+    choiceStage: 0x312f8,
+    optionText: 0x312fa,
+    optionTarget: 0x314fc,
+    choice: 0x3150c,
+    options: 0x3150d,
+    interface: 0x3150e,
+    date: 0x76ba0,
+    movement: {
+      active: 0xdd0,
+      halfWidth: 0xe04,
+      prepared: 0xe2c,
+      endless: 0xe38,
+      repeat: 0xe60,
+      angle: 0xe88,
+      from: 0xeb0,
+      easing: 0xf78,
+      to: 0xf84,
+      duration: 0x104c,
+      current: 0x1074,
+    },
+  },
+  levels: 0x31514,
+  history: {
+    count: 0x3151d,
+    length: 64,
+    at: {
+      position: 0x31520,
+      background: 0x31620,
+      sprites: 0x33620,
+      face: 0x47620,
+      script: 0x49620,
+      variables: 0x4b620,
+      solid: 0x5b620,
+      x: 0x5b660,
+      y: 0x5c060,
+      scale: 0x5ca60,
+      optionText: 0x5cce0,
+      optionTarget: 0x64ce0,
+      choice: 0x650e0,
+      options: 0x65120,
+      drawn: 0x65160,
+      bgm: 0x6ab60,
+      effects: 0x6cb60,
+      message: 0x70b60,
+      speaker: 0x74b60,
+      chapter: 0x76b60,
+    },
+  },
+};
+
+const ENDINGS = [
+  {flag: 1, replay: '02a_06800.s'},
+  {flag: 2, replay: '02a_06700.s'},
+  {flag: 3, replay: '02a_06600.s'},
+  {flag: 4, replay: '02a_06599.s'},
+  {flag: 5, replay: '02a_07100.s'},
+  {flag: 6, replay: '02a_01801.s'},
+  {flag: 7, replay: '02a_01901.s'},
+  {flag: 8, replay: '02a_03801.s'},
+  {flag: 9, replay: '02a_05701.s'},
+  {flag: 10, replay: '02a_05702.s'},
+];
 
 /** _Le volume sur été_: `Script.dll` c3d92deec620c091. */
 export const ETE: HimorogiRevision = {
   id: 'ete',
   title: 'FLOWERS -Le volume sur été-',
-  save: ETE_SAVE,
+  save: SAVE,
   rewinds: true,
   independentMovements: true,
   resumesPages: true,
@@ -183,7 +274,7 @@ export const ETE: HimorogiRevision = {
     extras: {any: [1, 2, 3, 4, 5]},
     graphics: {all: [2]},
     music: {all: [1]},
-    comics: {all: ENDINGS},
+    comics: {all: ENDINGS.map(({flag}) => flag)},
     endings: {any: [1, 2, 3, 4, 5]},
   },
   layout: {
@@ -219,22 +310,7 @@ export const ETE: HimorogiRevision = {
     },
     pressedExits: 'instead',
     music: {tracksTop: 104, exitTop: 360, controlsTop: 436},
-    endings: {
-      perColumn: 5,
-      exitTop: 250,
-      replays: [
-        '02a_06800.s',
-        '02a_06700.s',
-        '02a_06600.s',
-        '02a_06599.s',
-        '02a_07100.s',
-        '02a_01801.s',
-        '02a_01901.s',
-        '02a_03801.s',
-        '02a_05701.s',
-        '02a_05702.s',
-      ],
-    },
+    endings: {perColumn: 5, exitTop: 250},
     comics: {title: [104, 160, 117, 33], close: [222, 160, 38, 33]},
   },
 };

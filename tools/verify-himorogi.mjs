@@ -127,10 +127,12 @@ function createGame(saves, onScript = () => {}) {
   );
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** The middle of an area. */
+const middle = ([left, top, right, bottom]) => [(left + right) >> 1, (top + bottom) >> 1];
 /** The middle of a button of the message window. */
 const button = (command) => {
   const {area} = revision.layout.menu.buttons.find((candidate) => candidate.command === command);
-  return [(area[0] + area[2]) >> 1, (area[1] + area[3]) >> 1];
+  return middle(area);
 };
 const QUICK_SAVE = button('quick-save');
 const QUICK_FILE = saveFileName(QUICK_SLOT);
@@ -213,8 +215,6 @@ let choices = 0,
   lastChoice = null;
 const game = createGame(saves, (name) => visited.push(name));
 await game.start('scenario');
-/** The middle of an option. */
-const middle = ([left, top, right, bottom]) => [(left + right) >> 1, (top + bottom) >> 1];
 let messages = 0,
   last = -1,
   choosing = false,
@@ -281,7 +281,7 @@ console.log(
 let alone = 0;
 for (const [action, script] of [
   ['new-game', revision.epilogue],
-  ...(revision.layout.endings.replays ?? []).map((name) => ['replay', name]),
+  ...revision.endings.map(({replay}) => ['replay', replay]),
 ]) {
   if (!script) continue;
   const single = createGame(new Map());

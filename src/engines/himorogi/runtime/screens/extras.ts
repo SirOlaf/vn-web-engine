@@ -1,5 +1,4 @@
 import {pictureIndex} from '../../config.js';
-import type {HimorogiUnlock} from '../../revision.js';
 import type {HimorogiImage} from '../host.js';
 import {
   blit,
@@ -9,10 +8,10 @@ import {
   type Rect,
   type ScreenAction,
   type ScreenContext,
-  type ScreenName,
 } from './screen.js';
 
-const ENTRIES: readonly {readonly screen: ScreenName; readonly area: Rect}[] = (
+type Page = 'graphics' | 'music' | 'voices' | 'comics' | 'endings';
+const ENTRIES: readonly {readonly screen: Page; readonly area: Rect}[] = (
   ['graphics', 'music', 'voices', 'comics', 'endings'] as const
 ).map((screen, i) => ({screen, area: [78 + 231 * i, 248, 278 + 231 * i, 368]}));
 const CLOSE_AREA: Rect = [1194, 650, 1232, 683];
@@ -27,30 +26,27 @@ export class ExtrasScreen extends PageScreen {
     context: ScreenContext,
     base: HimorogiImage,
     private readonly parts: HimorogiImage,
-    shown: boolean,
   ) {
     super(context, base, 1000, 1000);
-    if (shown) this.appear();
   }
 
-  /** `shown` skips the fade, for a page that is opened above it. */
-  static async load(context: ScreenContext, shown = false): Promise<ExtrasScreen> {
+  static async load(context: ScreenContext): Promise<ExtrasScreen> {
     const [base, parts] = await screenPictures(
       context.host,
       'view_menu_base.png',
       'view_menu_p.png',
     );
-    return new ExtrasScreen(context, base, parts, shown);
+    return new ExtrasScreen(context, base, parts);
   }
 
   /** 0x1002FA30: some entries have to be earned. */
-  private isUnlocked(screen: ScreenName): boolean {
+  private isUnlocked(screen: Page): boolean {
     const {config, revision} = this.context;
     if (screen === 'voices')
       return revision.pictures.every((row, i) =>
         row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
       );
-    const unlock = (revision.unlocks as Partial<Record<ScreenName, HimorogiUnlock>>)[screen];
+    const unlock = revision.unlocks[screen];
     return !unlock || config.opens(unlock);
   }
 

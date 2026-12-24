@@ -1,5 +1,5 @@
-import {PRINTEMPS_SAVE} from '../save-data.js';
 import type {HimorogiRevision} from '../revision.js';
+import type {SaveLayout} from '../save-data.js';
 
 const PICTURES: readonly (readonly string[])[] = [
   ['ev001a.bmp', 'ev001b.bmp'],
@@ -57,13 +57,53 @@ const PICTURES: readonly (readonly string[])[] = [
   ['cut016_.bmp'],
 ];
 
+/** 0x100176E0. */
+const SAVE: SaveLayout = {
+  size: 207152,
+  name: 256,
+  place: 2,
+  drawnArrays: 8,
+  at: {
+    position: 0,
+    mode: 4,
+    background: 5,
+    sprites: 0x105,
+    face: 0xb05,
+    script: 0xc05,
+    message: 0xc85,
+    speaker: 0xd85,
+    variables: 0xe08,
+    window: 0x1208,
+    x: 0x120a,
+    y: 0x121e,
+    scale: 0x1232,
+    drawn: 0x123c,
+    count: 0x14d4,
+    text: 0x14d8,
+    names: 0x114d8,
+    voices: 0x214d8,
+    solid: 0x314de,
+    chapter: 0x314df,
+    bgm: 0x314e1,
+    effects: 0x315e1,
+    page: 0x32704,
+    choiceStage: 0x32708,
+    optionText: 0x3270a,
+    optionTarget: 0x3290c,
+    choice: 0x3291c,
+    options: 0x3291d,
+    interface: 0x3291e,
+    date: 0x32924,
+  },
+};
+
 const ENDINGS = [1, 2, 3, 4, 5, 6, 7];
 
 /** _Le volume sur printemps_: `Script.dll` 92a12ed2a15fbd7d. */
 export const PRINTEMPS: HimorogiRevision = {
   id: 'printemps',
   title: 'FLOWERS -Le volume sur printemps-',
-  save: PRINTEMPS_SAVE,
+  save: SAVE,
   rewinds: false,
   independentMovements: false,
   resumesPages: false,
@@ -128,7 +168,7 @@ export const PRINTEMPS: HimorogiRevision = {
     ],
   },
   hidden: {character: 8, flag: 0, sample: 'eri0419', picture: 'erika.png'},
-  endings: ENDINGS,
+  endings: ENDINGS.map((flag) => ({flag})),
   comments: [
     'c01nk99',
     'c02or99',

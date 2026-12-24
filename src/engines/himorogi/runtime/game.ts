@@ -10,10 +10,11 @@ import {
   saveFileName,
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
+  VARIABLES,
   type ChoiceState,
   type SavedOption,
   type SaveDate,
-  type SaveState,
+  type ScenarioState,
   type Snapshot,
 } from '../save-data.js';
 import {Backlog} from './backlog.js';
@@ -51,7 +52,6 @@ import {MessageLayout} from './text-layout.js';
 
 /** Frames per second set by every launcher. Each frame executes one script record. */
 export const FRAME_RATE = 55;
-const VARIABLES = 256;
 const GAUGE_VARIABLE = 100;
 /** Milliseconds between characters by `(100 - speed) / 10` (0x1006DD84). */
 const CHARACTER_DELAYS = [0, 0, 5, 10, 15, 20, 30, 50, 60, 80, 100];
@@ -203,12 +203,13 @@ export class HimorogiGame {
   /** Shows the endings again after a replay, as if they had been opened from the title. */
   private async endReplay(): Promise<void> {
     const {context} = this;
-    const screens = await Promise.all([
+    const [title, extras, endings] = await Promise.all([
       TitleScreen.load(context, false),
-      ExtrasScreen.load(context, true),
+      ExtrasScreen.load(context),
       EndingsScreen.load(context, true),
     ]);
-    this.screens.splice(0, this.screens.length, ...screens);
+    extras.appear();
+    this.screens.splice(0, this.screens.length, title, extras, endings);
     this.reset();
   }
 
@@ -425,7 +426,7 @@ export class HimorogiGame {
       case 'choice': {
         if (mode.screen.ready) {
           if (this.toggleInterface()) return;
-          if (this.runWindowCommand(this.window.update(input, this.disabledCommands(true)))) return;
+          if (this.updateWindow(true)) return;
           if (input.wheel > 0) return this.openScreen('backlog');
         }
         const chosen = mode.screen.update(input, this.now);
@@ -476,7 +477,7 @@ export class HimorogiGame {
     if (this.fastForward) return this.finishMessage();
     if (this.skipMode && !this.maySkip) this.skipMode = false;
     if (this.toggleInterface()) return;
-    if (this.runWindowCommand(this.window.update(input, this.disabledCommands(false)))) return;
+    if (this.updateWindow(false)) return;
     if (input.wheel > 0) return this.openScreen('backlog');
     if (mode.phase !== 'shown') {
       if (
@@ -515,8 +516,7 @@ export class HimorogiGame {
    * it. Fast-forwarding passes no layout, because the message was not shown.
    */
   private finishMessage(layout?: MessageLayout): void {
-    if (!this.revision.independentMovements)
-      for (const sprite of this.scene.sprites) if (!sprite.tween.endless) sprite.finishTween();
+    for (const sprite of this.scene.sprites) sprite.endMessage();
     this.config.markRead(this.message);
     if (this.config.stopVoice) this.stopVoice();
     this.voiceName = '';
@@ -525,20 +525,36 @@ export class HimorogiGame {
     this.mode = SCRIPT;
   }
 
-  /** Buttons of the window that do nothing now. */
-  private disabledCommands(choosing: boolean): ReadonlySet<WindowCommand> {
+  /** Returns true when a button of the message window used the frame. */
+  private updateWindow(choosing: boolean): boolean {
+    const {window, input} = this;
+    const command = window.update(input, (name) => this.isDisabled(name, choosing));
+    return this.runWindowCommand(command);
+  }
+  /** Whether a button of the window does nothing now. */
+  private isDisabled(command: WindowCommand, choosing: boolean): boolean {
+    const {history} = this;
     // The questions before the story begins have no use for any of them.
-    if (this.revision.rewinds && choosing && !this.history.length && this.atStart)
-      return new Set(this.revision.layout.menu.buttons.map(({command}) => command));
-    const disabled = new Set(this.replaying ? NOT_IN_REPLAY : []);
-    if (!this.voiceName) disabled.add('voice');
-    if (this.skipMode) disabled.add('skip');
-    if (this.autoMode) disabled.add('auto');
-    if (choosing || !this.maySkip) disabled.add('forward');
-    if (!this.history.length) disabled.add('rewind');
-    if (this.notice.shown) disabled.add('quick-save');
-    if (!this.quickSaved) disabled.add('quick-load');
-    return disabled;
+    if (this.revision.rewinds && choosing && !history.length && this.atStart) return true;
+    if (this.replaying && NOT_IN_REPLAY.includes(command)) return true;
+    switch (command) {
+      case 'voice':
+        return !this.voiceName;
+      case 'skip':
+        return this.skipMode;
+      case 'auto':
+        return this.autoMode;
+      case 'forward':
+        return choosing || !this.maySkip;
+      case 'rewind':
+        return !history.length;
+      case 'quick-save':
+        return this.notice.shown;
+      case 'quick-load':
+        return !this.quickSaved;
+      default:
+        return false;
+    }
   }
   private get atStart(): boolean {
     return this.scriptName.toLowerCase() === FIRST_SCRIPT;
@@ -748,7 +764,6 @@ export class HimorogiGame {
         bgmLoops: true,
         levels: [100, 100],
         history: this.history.slice(0, -1),
-        date: [0, 0, 0, 0, 0, 0],
       }),
     );
   }
@@ -808,7 +823,7 @@ export class HimorogiGame {
    * Shows the scenario of a save (0x10017ED0, 0x10028F80). A save that cannot be shown leaves the
    * scenario as it is, and the player is told.
    */
-  private async restore(state: SaveState, crossfade?: number): Promise<void> {
+  private async restore(state: ScenarioState, crossfade?: number): Promise<void> {
     let prepared;
     try {
       prepared = await this.prepareRestore(state);
@@ -872,7 +887,7 @@ export class HimorogiGame {
     return lines.slice(lines.length - count).map(({text}) => text);
   }
   /** Loads what a save needs. Fails before anything of the running scenario changes. */
-  private async prepareRestore(state: SaveState) {
+  private async prepareRestore(state: ScenarioState) {
     const script = await this.host.readScript(state.script);
     if (!script) throw new Error(`The script ${state.script} is missing.`);
     const before = this.recordsBefore(script, state);
@@ -889,7 +904,7 @@ export class HimorogiGame {
    */
   private recordsBefore(
     script: Uint8Array,
-    {mode, position, options}: SaveState,
+    {mode, position, options}: ScenarioState,
   ): {message: number; color: number; loops: boolean} {
     const choosing = mode === 'choice';
     const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
@@ -1221,7 +1236,7 @@ export class HimorogiGame {
     this.backlog.add({text: this.lastMessage, name: this.name, voice: this.voiceName});
     if (this.fastForward) {
       this.finishMessage();
-      if (this.revision.resumesPages) this.window.passMessage();
+      this.window.passMessage();
       return;
     }
     const layout = this.window.beginMessage(this.lastMessage, this.name);
@@ -1299,8 +1314,7 @@ export class HimorogiGame {
         const running = sprites.filter((sprite) => sprite.runsOn);
         apply();
         for (const sprite of running) sprite.startTween(this.now);
-        if (this.revision.resumesPages && this.window.windowStyle)
-          this.window.resumePage(this.pageLines(this.window.pageMessages));
+        this.window.resumePage(this.pageLines(this.window.pageMessages));
         this.stopBgm();
         if (this.bgmName) this.playBgm(this.bgmName, this.bgmLoops);
         this.stopEffects();

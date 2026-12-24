@@ -1,6 +1,6 @@
 import type {HimorogiConfig} from '../../config.js';
 import type {HimorogiRevision} from '../../revision.js';
-import type {SaveState, Snapshot} from '../../save-data.js';
+import type {ScenarioState, Snapshot} from '../../save-data.js';
 import {requirePicture, type HimorogiHost, type HimorogiImage} from '../host.js';
 import type {HimorogiInput} from '../input.js';
 import {radians} from '../tween.js';
@@ -35,7 +35,7 @@ export type ScreenAction =
    * Restores a save below this screen, which then fades out by itself, or crossfades to it and
    * removes the screen.
    */
-  | {readonly kind: 'restore'; readonly state: SaveState; readonly crossfade?: number}
+  | {readonly kind: 'restore'; readonly state: ScenarioState; readonly crossfade?: number}
   | {readonly kind: 'quit'};
 
 /** A screen above the scenario. While it is shown, the scenario below stands still. */
@@ -199,7 +199,7 @@ export abstract class PageScreen implements Screen {
     this.stage = new Stage(this.context, this.fadeOut);
   }
   /** Is there at once, without fading in. */
-  protected appear(): void {
+  appear(): void {
     this.phase = 'active';
     this.alpha = 255;
   }

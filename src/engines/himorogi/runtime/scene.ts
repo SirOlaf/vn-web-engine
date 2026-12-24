@@ -1,9 +1,8 @@
 import {ByteView} from '../../../core/binary.js';
-import type {ChoiceState, SavedSprite, SpritePlacement} from '../save-data.js';
-import {SpriteTween} from './tween.js';
+import {SPRITES, type ChoiceState, type SavedSprite, type SpritePlacement} from '../save-data.js';
+import {scaled, SpriteTween} from './tween.js';
 import {loadPicture, type HimorogiCanvas, type HimorogiHost, type HimorogiImage} from './host.js';
 
-const SPRITES = 10;
 const NO_AREA: SpritePlacement = {x: 0, y: 0, width: 0, height: 0, alpha: 255};
 
 /** One of the ten sprite slots. */
@@ -45,12 +44,12 @@ export class Sprite {
     if (!this.image) return;
     const {width, height} = this.image;
     const scale = this.scale === 0 ? 100 : this.scale;
-    const scaled = Math.trunc((width * scale) / 100);
+    const shown = scaled(width, scale);
     this.drawn = {
-      x: this.x - Math.trunc(scaled / 2),
+      x: this.x - Math.trunc(shown / 2),
       y: this.y,
-      width: scaled,
-      height: Math.trunc((height * scale) / 100),
+      width: shown,
+      height: scaled(height, scale),
       alpha: 255,
     };
   }
@@ -60,10 +59,10 @@ export class Sprite {
    * unless it repeats without end.
    */
   save(): SavedSprite {
-    const {tween, image, independent} = this;
+    const {tween, independent} = this;
     const at =
       independent || !tween.active ? this.drawn : tween.endless ? tween.current : tween.end();
-    const {width, height} = image ?? {width: 0, height: 0};
+    const {width, height} = tween.picture;
     const gone = !independent && tween.active && at.alpha === 0;
     return {
       name: gone ? '' : this.name,
@@ -89,9 +88,8 @@ export class Sprite {
   }
 
   reset(): void {
-    this.clear();
-    this.x = this.y = 0;
-    this.hold(null);
+    this.takeAway();
+    this.scale = 0;
     this.tween.clear();
   }
 
@@ -115,29 +113,36 @@ export class Sprite {
     this.tween.stop();
     this.rest();
   }
+  /** The end of a message ends movements that depend on it. */
+  endMessage(): void {
+    if (!this.independent && !this.tween.endless) this.finishTween();
+  }
   /**
    * Opcode 75. Independent movements that have not started are given up, and sprites the last
    * movement has not left visible are taken away (0x1001D950 of Été).
    */
   endTween(): void {
     if (!this.independent) return this.finishTween();
-    if (this.tween.active) this.place();
-    this.finishTween();
-    this.tween.stop();
-    if (this.tween.goal.alpha === 0) this.takeAway();
+    if (this.tween.active) {
+      this.place();
+      this.rest();
+    }
+    this.giveUp();
   }
   /**
    * Opcode 74 while fast-forwarding, when no movement is shown: the sprite is at its end when
    * the scene appears again (0x1001D890 of Été).
    */
   passTween(now: number): void {
-    if (!this.independent) return this.startTween(now);
-    const {tween} = this;
-    if (!tween.prepared) return;
-    if (tween.endless) return this.startTween(now);
+    if (!this.independent || this.tween.endless) return this.startTween(now);
+    if (!this.tween.prepared) return;
     this.place();
-    tween.stop();
-    if (tween.goal.alpha === 0) this.takeAway();
+    this.giveUp();
+  }
+  /** Forgets the movement, and the sprite if it was to end invisible. */
+  private giveUp(): void {
+    this.tween.stop();
+    if (this.tween.goal.alpha === 0) this.takeAway();
   }
   /** The end of a movement takes the place of opcode 13. */
   private place(): void {

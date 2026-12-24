@@ -49,6 +49,13 @@ export interface WindowButton {
 /** A picture inside a larger one: x, y, width, height. */
 export type PictureArea = readonly [x: number, y: number, width: number, height: number];
 
+/** Where a page of the extras keeps the pictures of its two buttons. */
+export interface GalleryButtons {
+  /** "Return to the title", lit. The pressed picture is 36 pixels below. */
+  readonly title: PictureArea;
+  readonly close: PictureArea;
+}
+
 /** Where a volume draws what the volumes place differently. */
 export interface HimorogiLayout {
   /** First character of a column on a page of vertical text. */
@@ -83,14 +90,8 @@ export interface HimorogiLayout {
     readonly exitTop: number;
     readonly controlsTop: number;
   };
-  readonly endings: {
-    readonly perColumn: number;
-    readonly exitTop: number;
-    /** Scripts that play an ending again, in the order of the endings. */
-    readonly replays?: readonly string[];
-  };
-  /** Lit buttons that leave the comics; their pressed pictures are 36 pixels below. */
-  readonly comics: {readonly title: PictureArea; readonly close: PictureArea};
+  readonly endings: {readonly perColumn: number; readonly exitTop: number};
+  readonly comics: GalleryButtons;
 }
 
 /**
@@ -152,8 +153,8 @@ export interface HimorogiRevision {
     readonly sample: string;
     readonly picture: string;
   };
-  /** Clear flags of the endings, in the order of their list. */
-  readonly endings: readonly number[];
+  /** The endings in the order of their list: the clear flag, and a script that plays one again. */
+  readonly endings: readonly {readonly flag: number; readonly replay?: string}[];
   /** Comments of the cast in the extras (0x1006DCF8), which open with every picture seen. */
   readonly comments: readonly string[];
   /** What has to be cleared for the extras and their pages. */

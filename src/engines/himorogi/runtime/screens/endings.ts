@@ -2,7 +2,6 @@ import type {HimorogiImage} from '../host.js';
 import {exitButtons, GalleryScreen} from './gallery.js';
 import {
   blit,
-  hoveredArea,
   screenPictures,
   Stage,
   titleTrack,
@@ -14,14 +13,23 @@ import {
 const WIDTH = 244,
   HEIGHT = 48;
 
+interface Entry {
+  readonly area: Rect;
+  /** Its name in the picture of the page. */
+  readonly source: readonly [x: number, y: number];
+  readonly flag: number;
+  readonly replay?: string;
+}
+
 /**
  * The list of endings; the ones the player has reached show their names (0x1002F040). Where a
  * volume has scripts for them, they can be played again.
  */
 export class EndingsScreen extends GalleryScreen {
   readonly name = 'endings';
-  private readonly areas: readonly Rect[];
-  private hovered = -1;
+  private readonly entries: readonly Entry[];
+  /** The ending under the pointer, if it can be played again. */
+  private hovered: Entry | null = null;
 
   private constructor(
     context: ScreenContext,
@@ -33,10 +41,16 @@ export class EndingsScreen extends GalleryScreen {
     const {endings, layout} = context.revision;
     const {perColumn, exitTop} = layout.endings;
     super(context, base, parts, exitButtons(exitTop), false);
-    this.areas = endings.map((_, i) => {
-      const x = 306 * Math.floor(i / perColumn) + 365,
-        y = 61 * (i % perColumn) + 208;
-      return [x, y, x + WIDTH, y + HEIGHT];
+    this.entries = endings.map((ending, i) => {
+      const column = Math.floor(i / perColumn),
+        row = i % perColumn;
+      const x = 306 * column + 365,
+        y = 61 * row + 208;
+      return {
+        ...ending,
+        area: [x, y, x + WIDTH, y + HEIGHT],
+        source: [WIDTH * column, HEIGHT * row],
+      };
     });
     if (returning) this.appear();
   }
@@ -58,32 +72,26 @@ export class EndingsScreen extends GalleryScreen {
       return null;
     }
     const {input} = context;
-    const replays = context.revision.layout.endings.replays ?? [];
-    this.hovered = hoveredArea(input, this.areas);
-    if (!replays[this.hovered] || !this.isReached(this.hovered)) this.hovered = -1;
+    this.hovered =
+      this.entries.find(
+        (entry) => entry.replay && this.isReached(entry) && input.inside(entry.area),
+      ) ?? null;
     if (this.updateExit() || !input.left) return null;
     input.clear();
-    if (this.hovered < 0) return null;
+    if (!this.hovered?.replay) return null;
     context.play('sys_ok');
-    return {kind: 'replay', script: replays[this.hovered]!};
+    return {kind: 'replay', script: this.hovered.replay};
   }
-  private isReached(ending: number): boolean {
-    const {config, revision} = this.context;
-    return config.isCleared(revision.endings[ending]!);
+  private isReached({flag}: Entry): boolean {
+    return this.context.config.isCleared(flag);
   }
 
   protected drawContents(): void {
-    const {context, parts, alpha, areas} = this;
-    const {perColumn} = context.revision.layout.endings;
-    const draw = (i: number, x: number): void => {
-      const column = Math.floor(i / perColumn),
-        row = i % perColumn;
-      blit(context, parts, areas[i]!, WIDTH, HEIGHT, WIDTH * column + x, HEIGHT * row, alpha);
-    };
-    areas.forEach((_, i) => {
-      if (this.isReached(i)) draw(i, 0);
-    });
-    if (this.hovered >= 0) draw(this.hovered, 490);
+    const {context, parts, alpha, hovered} = this;
+    const draw = ({area, source: [x, y]}: Entry, offset: number): void =>
+      blit(context, parts, area, WIDTH, HEIGHT, x + offset, y, alpha);
+    for (const entry of this.entries) if (this.isReached(entry)) draw(entry, 0);
+    if (hovered) draw(hovered, 490);
     this.drawExit();
     if (this.returning) context.host.canvas.fill(0, 255 - this.returning.alpha);
   }

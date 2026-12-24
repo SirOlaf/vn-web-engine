@@ -42,7 +42,7 @@ interface Place {
 }
 const NOWHERE: Place = {x: 0, y: 0, widthScale: 0, heightScale: 0, alpha: 0};
 
-const scaled = (size: number, percent: number): number => Math.trunc((size * percent) / 100);
+export const scaled = (size: number, percent: number): number => Math.trunc((size * percent) / 100);
 /** The smallest percentage that gives a size. */
 const scaleOf = (size: number, whole: number): number =>
   whole ? Math.ceil((size * 100) / whole) : 0;
@@ -132,11 +132,10 @@ export class SpriteTween {
 
   save(): SavedMovement {
     const {active, prepared, endless, repeat, angle, easing, duration, halfWidth} = this;
-    const [from, to] = [this.from, this.to].map((place) => ({...this.place(place), x: place.x}));
-    return {
-      ...{active, prepared, endless, repeat, angle, easing, duration, halfWidth},
-      ...{from: from!, to: to!},
-    };
+    const centred = (place: Place): SpritePlacement => ({...this.place(place), x: place.x});
+    const from = centred(this.from),
+      to = centred(this.to);
+    return {active, prepared, endless, repeat, angle, easing, duration, halfWidth, from, to};
   }
   /** Prepares a saved movement. One that was running starts over. */
   restore(saved: SavedMovement): void {

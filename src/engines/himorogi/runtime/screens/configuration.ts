@@ -273,7 +273,7 @@ class VoicePage extends PageScreen {
     const {samples, hidden} = revision;
     this.sample = character;
     const revealed = character === hidden?.character && config.flag(hidden.flag);
-    const lines = (config.isCleared(1) && samples.cleared) || samples.first;
+    const lines = (config.routeCleared && samples.cleared) || samples.first;
     context.voice.play(revealed ? hidden.sample : lines[character]!, this.volume(character));
   }
   private close(sound: string): null {

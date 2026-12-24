@@ -1,5 +1,6 @@
 import type {BacklogLine} from '../../save-data.js';
-import {isOptionLine, type Backlog} from '../backlog.js';
+import {isOptionLine} from '../../save-data.js';
+import type {Backlog} from '../backlog.js';
 import type {HimorogiImage, HimorogiTextLayer} from '../host.js';
 import {layoutLine, MessageLayout, optionStart, RUBY_SIZE} from '../text-layout.js';
 import {
