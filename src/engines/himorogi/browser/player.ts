@@ -68,7 +68,10 @@ export class HimorogiBrowserPlayer {
   /** A movie covers the game. */
   private movieShown = false;
   private animation = 0;
+  /** Real time up to which frames have run. */
   private clock = 0;
+  /** Time in the game, which stands still while the page is hidden. */
+  private time = 0;
   private started = false;
 
   constructor(private readonly options: HimorogiBrowserPlayerOptions) {
@@ -127,7 +130,8 @@ export class HimorogiBrowserPlayer {
     try {
       while (this.clock + FRAME_MS <= now) {
         this.clock += FRAME_MS;
-        this.game.frame(this.clock);
+        this.time += FRAME_MS;
+        this.game.frame(this.time);
         advanced = true;
       }
       if (advanced && !this.movieShown && !this.abort.signal.aborted) this.game.draw();
@@ -219,7 +223,7 @@ export class HimorogiBrowserPlayer {
     };
   }
 
-  /** Plays a movie above the game until it ends or the right button skips it. */
+  /** Plays a movie above the game until it ends or the right button or Control skips it. */
   private async playMovie(path: string, skippable: boolean): Promise<boolean> {
     const source = await this.options.files.open(path);
     if (!source) {
@@ -375,8 +379,10 @@ export class HimorogiBrowserPlayer {
     canvas.addEventListener(
       'keydown',
       (event) => {
-        if (event.key === 'Control') input.holdControl();
-        else if (event.key === 'Enter') {
+        if (event.key === 'Control') {
+          if (this.skipMovie) this.skipMovie();
+          else input.holdControl();
+        } else if (event.key === 'Enter') {
           event.preventDefault();
           if (!event.repeat) this.press('left');
         } else if (event.key === ' ') {

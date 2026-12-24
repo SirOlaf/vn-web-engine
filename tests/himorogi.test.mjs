@@ -86,6 +86,9 @@ const op = {
   scene: (ms) => [0x14, 8, 0, 0, ...u32(ms)],
   choice: (id) => [0x1b, 4, id, 0],
   options: () => [0x1c, 4, 0, 0],
+  history: (text) => [0x3f, 4, 0, jis(text).length, ...jis(text)],
+  voice: (name) => [0x27, 8, 0, 0, 0, 0, 0, name.length, ...ascii(name)],
+  effect: (channel, loop, name) => [0x28, 8, channel, loop, 0, 0, 0, name.length, ...ascii(name)],
   option: (text, target) => [0x1d, 8, ...u16(jis(text).length), ...u32(target), ...jis(text)],
 };
 
@@ -241,9 +244,20 @@ const REVISION = {
 /** Runs scripts in a host without output. `step` advances native frames. */
 async function play(scripts, {movie = true, config = new HimorogiConfig()} = {}) {
   const log = [],
-    drawn = [];
+    drawn = [],
+    layers = [];
   let ended = false;
-  const layer = (width, height) => ({width, height, clear() {}, add() {}});
+  const layer = (width, height) => {
+    const made = {
+      width,
+      height,
+      text: '',
+      clear: () => (made.text = ''),
+      add: (glyph) => (made.text += character(glyph)),
+    };
+    layers.push(made);
+    return made;
+  };
   const host = {
     canvas: {
       fill: (color, alpha = 255) => drawn.push(['fill', color, alpha]),
@@ -255,8 +269,8 @@ async function play(scripts, {movie = true, config = new HimorogiConfig()} = {})
     prefetchImage() {},
     readScript: async (name) => (scripts[name] ? new Uint8Array(scripts[name]) : null),
     createTextLayer: layer,
-    playSound: (path) => (
-      log.push(`+${path}`),
+    playSound: (path, loop) => (
+      log.push(`+${path}${loop ? ' loop' : ''}`),
       {setVolume() {}, ended: () => true, stop: () => log.push(`-${path}`)}
     ),
     playMovie: async (path) => (log.push(path), movie),
@@ -277,7 +291,7 @@ async function play(scripts, {movie = true, config = new HimorogiConfig()} = {})
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  return {game, config, log, drawn, step, ended: () => ended};
+  return {game, config, log, drawn, layers, step, ended: () => ended};
 }
 
 test('the script machine waits for messages and marks them read', async () => {
@@ -526,4 +540,94 @@ test('an engine library added without its folder is placed in plugin', () => {
     ['/plugin/Script.dll'],
   );
   assert.equal(himorogiSelectedPath('/Script.dll', true), '/Script.dll');
+});
+
+test('the question and its speaker stay in the window behind a choice', async () => {
+  const head = [...op.message('＃蘇芳'), ...op.message('どう'), ...op.options()];
+  const body = head.length + op.option('はい', 0).length + op.choice(0).length;
+  const run = await play({
+    'start.s': [
+      ...head,
+      ...op.option('はい', body),
+      ...op.choice(0),
+      // Another choice without a message in between: its latest line is the chosen option.
+      ...op.options(),
+      ...op.option('いえ', 0),
+      ...op.choice(1),
+    ],
+  });
+  /** What the text and speaker layers of the window show. */
+  const shown = () => {
+    const window = run.layers.filter(({width}) => width === 640);
+    return window.map(({text}) => text).toSorted();
+  };
+  await run.step(8);
+  assert.deepEqual(shown(), ['どう', '蘇芳']);
+  run.game.input.press('left');
+  // The question is back before the options are complete.
+  await run.step(2);
+  assert.equal(run.game.snapshot().mode, 'script');
+  assert.deepEqual(shown(), ['どう', '蘇芳']);
+  await run.step(4);
+  assert.equal(run.game.snapshot().mode, 'choice');
+  assert.deepEqual(shown(), ['どう', '蘇芳']);
+  run.game.input.move(300, 220);
+  run.game.input.press('left');
+  await run.step(80);
+  assert.equal(run.game.snapshot().mode, 'choice');
+  assert.deepEqual(shown(), ['', 'どう']);
+});
+
+test('a backlog line takes the voice that precedes it', async () => {
+  const run = await play({
+    'start.s': [...op.voice('suo001'), ...op.history('ああ'), ...op.message('いい')],
+  });
+  await run.step(8);
+  assert.equal(run.game.snapshot().mode, 'message');
+  // The voice button has nothing to repeat.
+  run.game.input.move(650, 708);
+  run.game.input.press('left');
+  await run.step(1);
+  assert.equal(run.log.filter((entry) => entry === '+voice/suo001.ogg').length, 1);
+});
+
+test('skipping effects ends crossfades but not the waits of a script', async () => {
+  const config = new HimorogiConfig();
+  config.bytes[208] = 1;
+  const run = await play({'start.s': [...op.scene(60000), ...op.wait(500), ...op.end()]}, {config});
+  await run.step(6);
+  assert.equal(run.game.snapshot().mode, 'wait');
+  await run.step(15);
+  assert.equal(run.game.snapshot().mode, 'wait');
+  run.game.input.press('left');
+  await run.step(3);
+  assert.ok(run.ended());
+});
+
+test('a fast-forward resumes the second effect channel with its own loop flag', async () => {
+  for (const loop of [0, 1]) {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    const run = await play(
+      {
+        'start.s': [
+          ...op.number(1),
+          ...op.message('あ'),
+          ...op.effect(1, loop, 'bell'),
+          ...op.number(2),
+          ...op.message('い'),
+        ],
+      },
+      {config},
+    );
+    await run.step(3);
+    run.game.input.move(880, 708);
+    run.game.input.press('left');
+    await run.step(6);
+    assert.equal(run.game.snapshot().message, 2);
+    assert.deepEqual(
+      run.log.filter((entry) => entry.includes('bell')),
+      [loop ? '+se/bell.ogg loop' : '+se/bell.ogg'],
+    );
+  }
 });

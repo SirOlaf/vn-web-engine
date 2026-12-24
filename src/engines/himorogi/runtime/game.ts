@@ -63,12 +63,15 @@ export class HimorogiGame {
   private message = 0;
   private lastMessage: Uint8Array = EMPTY;
   private name: Uint8Array = EMPTY;
+  /** Speaker of the latest line of the backlog, which a choice shows again (0x1002A520). */
+  private lastName: Uint8Array = EMPTY;
   private voiceName = '';
   private bgmName = '';
   private bgm: ScriptSound | null = null;
   private voice: HimorogiSound | null = null;
   private readonly effects: (ScriptSound | null)[] = [null, null];
-  private loopingEffect = '';
+  /** What `resume` plays again on the second effect channel. */
+  private resumedEffect: {name: string; loop: boolean} | null = null;
   private system: HimorogiSound | null = null;
 
   /** Runs records without waiting until an unread message or a choice (scene+8178). */
@@ -194,13 +197,16 @@ export class HimorogiGame {
     input.clear();
     this.skipMode = this.autoMode = false;
   }
-  /** The player hurries an effect along. Consumes the input. */
-  private hurried(click = true): boolean {
+  /**
+   * The player hurries something along. Consumes the input. The setting that skips effects
+   * does not shorten the waits of a script (0x10021FC0).
+   */
+  private hurried({click = true, effect = true} = {}): boolean {
     const {input} = this;
     if (
       !(click && input.left) &&
       !input.control &&
-      !this.config.skipEffects &&
+      !(effect && this.config.skipEffects) &&
       input.wheel >= 0 &&
       !this.skipping
     )
@@ -239,7 +245,7 @@ export class HimorogiGame {
         if (!this.crossfade) this.mode = SCRIPT;
         return;
       case 'wait':
-        if (this.now >= mode.until || this.hurried()) this.mode = SCRIPT;
+        if (this.now >= mode.until || this.hurried({effect: false})) this.mode = SCRIPT;
         return;
       case 'click':
         this.updateClick(mode);
@@ -265,7 +271,7 @@ export class HimorogiGame {
         const elapsed = this.now - mode.since;
         const full = this.window.opacity;
         const step = Math.trunc((full * elapsed) / mode.duration);
-        if (step < full && !this.hurried(false)) {
+        if (step < full && !this.hurried({click: false})) {
           this.window.fade = mode.show ? step : full - step;
           return;
         }
@@ -493,6 +499,8 @@ export class HimorogiGame {
       }
       case 0x1c:
         this.options = [];
+        // The question stays in the window behind the options.
+        this.window.showText(this.lastMessage, this.lastName);
         return next;
       case 0x1d:
         if (this.options.length < 4) this.options.push({text: text.slice(), target: a.u32(4)});
@@ -535,7 +543,7 @@ export class HimorogiGame {
         const channel = a.i8(2),
           loop = a.u8(3) === 1,
           name = decodeCp932(text);
-        if (channel === 1) this.loopingEffect = name;
+        if (channel === 1) this.resumedEffect = {name, loop};
         if (this.fastForward) return next;
         this.playEffect(channel, name, loop);
         if (record.opcode === 0x2d) this.effects[channel]!.fadeIn(this.now, a.u32(4));
@@ -544,14 +552,14 @@ export class HimorogiGame {
       case 0x29:
         this.effects[a.u8(2)]?.stop();
         this.effects[a.u8(2)] = null;
-        if (a.u8(2) === 1) this.loopingEffect = '';
+        if (a.u8(2) === 1) this.resumedEffect = null;
         return next;
       case 0x2a:
         if (a.u8(2) !== 0 || this.autoMode) this.stopVoice();
         return next;
       case 0x2c:
         this.effects[a.u8(2)]?.fadeOut(this.now, a.u32(4));
-        if (a.u8(2) === 1) this.loopingEffect = '';
+        if (a.u8(2) === 1) this.resumedEffect = null;
         return next;
       case 0x35:
         if (!this.fastForward) this.window.animateGauge(a.u8(3), this.now);
@@ -560,8 +568,12 @@ export class HimorogiGame {
         config.setFlag(a.u8(2), a.u8(3));
         return next;
       case 0x3a:
-      case 0x3f: // Only the backlog shows this line.
       case 0xb8:
+        return next;
+      case 0x3f: // Only the backlog shows this line, which takes the speaker and the voice.
+        this.lastName = this.name;
+        this.name = EMPTY;
+        this.voiceName = '';
         return next;
       case 0x3b:
         return config.isCleared(a.i8(2)) ? a.u32(4) : next;
@@ -666,14 +678,13 @@ export class HimorogiGame {
       return;
     }
     this.lastMessage = text.slice();
+    this.lastName = this.name;
     if (this.fastForward) return this.finishMessage();
     const layout = this.window.beginMessage(this.lastMessage, this.name);
     this.mode = {kind: 'message', layout, phase: 'place', since: this.now};
   }
 
   private showChoice(choice: number): void {
-    // The question stays in the window behind the options.
-    this.window.showText(this.lastMessage, this.name);
     const screen = new ChoiceScreen(
       this.host,
       this.window.choicePictures,
@@ -689,6 +700,7 @@ export class HimorogiGame {
     this.config.markChosen(screen.choice, option);
     this.saveProgress();
     this.window.clearText();
+    this.lastName = EMPTY; // The option is now the latest line of the backlog.
     this.position = this.options[option]!.target;
     this.options = [];
     this.mode = SCRIPT;
@@ -716,7 +728,8 @@ export class HimorogiGame {
         this.stopBgm();
         if (this.bgmName) this.playBgm(this.bgmName);
         this.stopEffects();
-        if (this.loopingEffect) this.playEffect(1, this.loopingEffect, true);
+        if (this.resumedEffect)
+          this.playEffect(1, this.resumedEffect.name, this.resumedEffect.loop);
         then?.();
       }),
     );

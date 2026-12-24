@@ -44,6 +44,9 @@ opcodes its scripts use; differences belong in `HimorogiRevision`.
   requested ahead of time.
 - A frame drawn by the original is sampled about a third of a pixel off when its window is scaled,
   which softens it slightly. The canvas is not resampled.
+- A sound effect that does not loop is not looped after a fast-forward either. Hiver's engine
+  corrects this too.
+- The scenario stands still while its tab is hidden; music and voices play on.
 - Text uses the browser's rendering of ＭＳ 明朝, or another Mincho font where it is missing.
 
 ## Checks

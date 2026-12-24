@@ -179,8 +179,10 @@ player has taken before.
 | `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, others are full-page vertical text on `system/window%d.png`                                             |
 
 A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
-name for the next message. The name is removed when that message ends, so the text shown again
-behind a choice has none.
+name for the next message or backlog line. That line also takes the voice name.
+
+`1C` shows the last message again (`0x10029E20`), so the question stays in the window behind the
+options. The name beside it comes from the latest line of the backlog (`0x1002A520`).
 
 ### Pictures
 
@@ -229,6 +231,12 @@ There are ten sprite slots, drawn in slot order.
 | `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                   |
 
 There are two sound effect channels. The percentages multiply the player's volume setting.
+
+When a fast-forward ends at a message or a choice, `0x10028F80` plays the last BGM and the last
+sound of channel 1 again. In Printemps it loops that sound whatever its `u8@3` was. `BA` and an
+unseen opening end a fast-forward without this; the scripts fade to a colour and stop the music
+around them. Shaking cannot outlast a fast-forward: no script shows a message between `50`
+and `51` (**Checked**).
 
 ### Investigation
 
@@ -295,7 +303,7 @@ Alpha is always linear. A tween ending at alpha 0 clears its slot.
 
 In Printemps, `73` measures percentages against the image of the slot named by the latest
 `72`; later volumes use its own slot. The two differ if several `72` records precede their
-`73` records.
+`73` records, which no script of any volume does (**Checked**).
 
 A tween that ends by itself stays prepared, so the next `74` starts it again. Only finishing it
 while it still moves, by `75` or the end of a message, clears that. In Printemps the restarts
@@ -304,7 +312,7 @@ reach only slots without a picture.
 ### Movies and credits
 
 A movie keeps the scene below it. When it ends or is skipped, its last picture fades out over the
-scene for 2 s. The right button skips a movie that has been seen.
+scene for 2 s. The right button or Control skips a movie that has been seen (`0x1000F620`).
 
 Mode 39 plays the credits. It replaces the music with `bgm/eds.ogg`, played once, and shows
 `system/credit01.png` to `credit16.png` over `system/creditbase01.bmp` to `creditbase03.bmp`:
@@ -331,11 +339,20 @@ about 4. A shadow colour is set but never drawn. Full-width spaces advance one e
 | Line break  | after 22 characters        | after 22 characters        |
 | Page        | cleared after each message | accumulates until `4C`     |
 
-When a line is full, one following character is still placed on it if it may not begin a
-line: `、。！？）」』☆♪` and small kana except `っ` and `ヮ`, listed at `0x10023B90`.
+`4D` fades only the vertical pages; the normal window ignores the opacity (`0x1001FCA0`). Scripts
+use it only with a page selected (**Checked**).
 
-- `81 90` (`＄`) forces a line break.
-- `<base<ruby>` sets ruby text in a 12-pixel font, centred on the base text.
+When a line is full, one following character is still placed on it if it may not begin a
+line: `、。！？）」』☆♪` and small kana except `ヮ`, listed at `0x10023B90`.
+
+- `81 90` (`＄`) forces a line break. It is recognized only directly after a character: at the
+  start of a message, after ruby, after another break or after a hanging character it would be
+  printed.
+- `<base<ruby>` sets ruby text in a 12-pixel font, centred on the base text. A line that is full
+  after the base ends before the ruby is placed, which would then be centred towards the start of
+  the line.
+
+No script of any volume contains one of these exceptions (**Checked**).
 
 Characters appear at intervals from the table `0 0 5 10 15 20 30 50 60 80 100` ms, indexed by
 `(100 - speed) / 10`. At speed 100, or when the player advances, the whole message appears.
