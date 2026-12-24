@@ -49,7 +49,5 @@ export function writeHimorogiSave(
   const known =
     file === CONFIG_FILE ? bytes.length === CONFIG_SIZE : isSaveFileName(file) && isSave(bytes);
   if (!known) throw new Error('Choose config.dat or a savedata file of this game’s save folder.');
-  return withSaves(game, (store) =>
-    store.update((records) => void records.set(file, bytes.slice())),
-  );
+  return withSaves(game, (store) => store.put(file, bytes));
 }

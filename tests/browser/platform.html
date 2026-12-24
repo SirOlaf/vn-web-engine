@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8" /><title>Platform storage tests</title>
 <h1>Platform storage tests</h1>
-<button id="run">Run storage tests</button><button id="reload">Write reload fixture</button
-><button id="check">Check reload fixture</button>
+<button id="run">Run storage tests</button><button id="put">Run single-record tests</button
+><button id="reload">Write reload fixture</button><button id="check">Check reload fixture</button>
 <pre id="result" role="status">Ready</pre>
 <script type="module">
   import {IndexedDbStore} from '../../dist/platform/store.js';
@@ -27,6 +27,92 @@
       r.onerror = () => reject(r.error);
       r.onblocked = () => reject(new Error('cleanup blocked'));
     });
+  }
+  /** `put` against the caches of two stores, other writers and other tabs. */
+  bind('#put', async () => {
+    const ns = ['platform-put', crypto.randomUUID()];
+    const store = await IndexedDbStore.open(ns),
+      other = await IndexedDbStore.open(ns);
+    try {
+      await putContract(ns, store, other);
+    } finally {
+      store.close();
+      other.close();
+      await remove(ns);
+    }
+  });
+  async function putContract(ns, store, other) {
+    const value = async (from, key) => [...((await from.snapshot()).get(key) ?? [])];
+    await store.update((records) => {
+      records.set('kept', Uint8Array.of(1));
+      records.set('put', Uint8Array.of(1));
+    });
+    // Both stores have a cache now.
+    const before = await store.snapshot();
+    await other.snapshot();
+    const bytes = Uint8Array.of(9, 2, 3, 9);
+    const pending = store.put('put', bytes.subarray(1, 3));
+    bytes.fill(7);
+    await pending;
+    for (const from of [store, other]) {
+      equal(await value(from, 'put'), [2, 3], 'a put copies its bytes and reaches every store');
+      equal(await value(from, 'kept'), [1], 'a put keeps the other records');
+    }
+    equal([...before.get('put')], [1], 'earlier snapshots keep their values');
+    // Writers that overlap, through both stores and both kinds of write.
+    await Promise.all([
+      store.put('a', Uint8Array.of(1)),
+      other.put('b', Uint8Array.of(2)),
+      store.update((records) => {
+        records.set('sum', Uint8Array.of(records.get('a')[0] + records.get('b')[0]));
+      }),
+      other.put('a', Uint8Array.of(4)),
+      store.put('c', Uint8Array.of(5)),
+      store.snapshot(),
+      other.put('put', new Uint8Array()),
+    ]);
+    for (const from of [store, other])
+      for (const [key, expected] of [
+        ['a', [4]],
+        ['b', [2]],
+        ['c', [5]],
+        ['sum', [3]],
+        ['put', []],
+        ['kept', [1]],
+      ])
+        equal(await value(from, key), expected, `overlapping writes agree on ${key}`);
+    // A failed put leaves the database and the caches as they were.
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+    try {
+      await rejects(() => store.put('a', Uint8Array.of(99)), /abort/i);
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+    for (const from of [store, other]) equal(await value(from, 'a'), [4]);
+    // Other tabs learn of it.
+    const channel = new BroadcastChannel(`vn-runtime-store:vn-runtime:${JSON.stringify(ns)}`);
+    try {
+      const told = new Promise((resolve, reject) => {
+        channel.onmessage = resolve;
+        setTimeout(() => reject(new Error('A put was not announced')), 2000);
+      });
+      await store.put('a', Uint8Array.of(6));
+      await told;
+    } finally {
+      channel.close();
+    }
+    // The last write of a page that closes its store.
+    const last = await IndexedDbStore.open(ns);
+    const written = last.put('last', Uint8Array.of(8));
+    last.close();
+    await written;
+    await rejects(() => last.put('last', Uint8Array.of(9)), /closed/);
+    equal(await value(store, 'last'), [8]);
   }
   bind('#run', async () => {
     const ns = ['platform-contract', crypto.randomUUID()];

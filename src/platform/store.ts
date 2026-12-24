@@ -65,7 +65,8 @@ const openStores = new Map<string, Set<IndexedDbStore>>();
  * Snapshots are served from the last committed state this instance observed. A commit by any
  * instance invalidates the others: synchronously within this realm, and through a
  * BroadcastChannel for other tabs and workers. Updates always read the database inside their
- * readwrite transaction, so cross-tab writes still serialize. Snapshot values are shared with
+ * readwrite transaction, so cross-tab writes still serialize. A `put` replaces one record
+ * without reading the others. Snapshot values are shared with
  * the cache and must be treated as read-only.
  */
 export class IndexedDbStore implements RecordStore {
@@ -248,6 +249,28 @@ export class IndexedDbStore implements RecordStore {
   }
   async update(change: (records: Map<string, Uint8Array>) => void): Promise<void> {
     await this.transaction(change);
+  }
+  /**
+   * Stores one record, whatever the others hold. Unlike `update`, its cost does not grow with
+   * the database, but it cannot depend on what is stored. A store may be closed right after.
+   */
+  put(key: string, bytes: Uint8Array): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('Storage is closed'));
+    const value = bytes.slice(); // The caller may change its bytes before the commit.
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction('records', 'readwrite');
+      tx.onabort = () => reject(tx.error ?? new Error('Storage transaction aborted'));
+      tx.oncomplete = () => {
+        for (const peer of openStores.get(this.db.name) ?? []) if (peer !== this) peer.invalidate();
+        if (!this.closed) this.channel?.postMessage(null);
+        this.generation++;
+        // A cache that is still there has seen every commit before this one.
+        this.cache?.set(key, value);
+        recordRuntimeMetric('storage.idb.write-bytes', value.byteLength);
+        resolve();
+      };
+      tx.objectStore('records').put(value, key);
+    });
   }
   close(): void {
     if (this.closed) return;

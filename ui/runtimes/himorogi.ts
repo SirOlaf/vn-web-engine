@@ -139,7 +139,7 @@ function stopped(error?: unknown): void {
 function storage(store: IndexedDbStore): HimorogiSaveStorage {
   return {
     read: async (name) => (await store.snapshot()).get(name) ?? null,
-    write: (name, bytes) => store.update((records) => void records.set(name, bytes)),
+    write: (name, bytes) => store.put(name, bytes),
   };
 }
 
