@@ -8,8 +8,8 @@ python3 -m http.server 8001 --bind 127.0.0.1
 ```
 
 Open `/tests/browser/platform.html` on that server. Click **Run storage tests**
-and expect PASS. Click **Run single-record tests** for `IndexedDbStore.put` and
-expect PASS. Click **Write reload fixture**, reload the page, then click
+and expect PASS. Click **Run single-record tests** for the `get`, `keys`
+and `put` of `IndexedDbStore` and expect PASS. Click **Write reload fixture**, reload the page, then click
 **Check reload fixture** and expect PASS. Tests use isolated database namespaces
 and delete their own fixtures; they do not touch game/profile user data.
 

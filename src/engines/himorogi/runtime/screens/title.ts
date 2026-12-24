@@ -1,8 +1,9 @@
 import type {HimorogiImage} from '../host.js';
-import {radians} from '../tween.js';
+import {easeLogarithmic, radians} from '../tween.js';
 import {
   blit,
   blitWhole,
+  endsEffects,
   flash,
   hoveredArea,
   screenPictures,
@@ -73,12 +74,14 @@ export class TitleScreen implements Screen {
     private readonly pictures: readonly HimorogiImage[],
     private readonly sheet: HimorogiImage,
     private readonly parts: HimorogiImage,
-    private readonly cleared: boolean,
     /** Shows the logo and the menu step by step. */
     private readonly opening: boolean,
   ) {
     this.stage = new Stage(context, 1);
     this.logoAlphas = logo.map(() => (opening ? 0 : 255));
+  }
+  private get cleared(): boolean {
+    return this.context.config.routeCleared;
   }
 
   static async load(context: ScreenContext, opening: boolean): Promise<TitleScreen> {
@@ -92,7 +95,7 @@ export class TitleScreen implements Screen {
       'title_parts.png',
       ...logo.map(({name}) => name),
     );
-    return new TitleScreen(context, base, logo, pictures, sheet, parts, cleared, opening);
+    return new TitleScreen(context, base, logo, pictures, sheet, parts, opening);
   }
 
   private enter(phase: Phase, duration = 1): null {
@@ -132,9 +135,8 @@ export class TitleScreen implements Screen {
   }
 
   private updateLogo(now: number): void {
-    const {input, config} = this.context;
-    if (input.left || input.control || config.skipEffects) {
-      input.clear();
+    if (endsEffects(this.context)) {
+      this.context.input.clear();
       this.logoAlphas.fill(255);
       return;
     }
@@ -184,7 +186,7 @@ export class TitleScreen implements Screen {
   private drawMenu(): void {
     const {context, phase} = this;
     const {progress} = this.stage;
-    const eased = Math.log10(Math.sin(radians(Math.trunc(90 * progress))) * 9 + 1);
+    const eased = easeLogarithmic(radians(Math.trunc(90 * progress)));
     const x = phase === 'slide' ? SHEET_FROM - Math.trunc(eased * 200) : SHEET_X;
     const alpha = phase === 'hide' ? 255 - this.stage.alpha : 255;
     blit(context, this.sheet, [x, 0], 200, 720, 0, 0, alpha);
@@ -196,8 +198,7 @@ export class TitleScreen implements Screen {
       if (i !== this.hovered) return;
       if (phase === 'menu') item(ITEM_WIDTH, ITEM_HEIGHT * i, 255);
       if (phase !== 'blink') return;
-      const lit = Math.trunc(Math.sin(radians(Math.min(90, 180 * progress))) * 255);
-      item(ITEM_WIDTH, ITEM_HEIGHT * i, 255 - lit);
+      item(ITEM_WIDTH, ITEM_HEIGHT * i, 255 - flash(Math.min(0.5, progress)));
       item(2 * ITEM_WIDTH, ITEM_HEIGHT * i, flash(progress));
     });
   }

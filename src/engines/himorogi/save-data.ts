@@ -46,14 +46,15 @@ export interface SavedOption {
   readonly target: number;
 }
 
-export interface SaveDate {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
-  readonly hour: number;
-  readonly minute: number;
-  readonly second: number;
-}
+/** Local time in the order of the file. */
+export type SaveDate = readonly [
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+];
 
 /** Everything a save restores: a snapshot of the scenario, not a point to replay it from. */
 export interface SaveState {
@@ -189,10 +190,7 @@ export function encodeSave(state: SaveState, thumbnail: Uint8ClampedArray): Uint
   const shown = state.windowShown ? 1 : 0;
   // The window, its copy for the next scene, two flags nothing reads, and one that is always set.
   block.set([shown, 0, shown, 0, 1], AT.interface);
-  const {year, month, day, hour, minute, second} = state.date;
-  [year, month, day, hour, minute, second].forEach((value, i) =>
-    view.setUint16(AT.date + i * 2, value, true),
-  );
+  state.date.forEach((value, i) => view.setUint16(AT.date + i * 2, value, true));
   return bytes;
 }
 
@@ -259,14 +257,7 @@ export function decodeSave(bytes: Uint8Array): {thumbnail: Uint8Array; state: Sa
         text: raw(AT.optionText + i * OPTION, OPTION),
         target: view.u32(AT.optionTarget + i * 4),
       })),
-      date: {
-        year: date(0),
-        month: date(1),
-        day: date(2),
-        hour: date(3),
-        minute: date(4),
-        second: date(5),
-      },
+      date: [date(0), date(1), date(2), date(3), date(4), date(5)],
     },
   };
 }

@@ -29,6 +29,7 @@ function closePicture(picture: BrowserPicture | null): void {
 /** Where saves are kept, by file name. */
 export interface HimorogiSaveStorage {
   read(name: string): Promise<Uint8Array | null>;
+  /** Takes a copy of the bytes before it returns, because the game goes on changing them. */
   write(name: string, bytes: Uint8Array): Promise<void>;
 }
 
@@ -163,7 +164,7 @@ export class HimorogiBrowserPlayer {
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),
       playMovie: (path, skippable) => this.playMovie(path, skippable),
       saveConfig: (bytes) =>
-        void this.options.saves.write(CONFIG_FILE, bytes.slice()).catch((error: unknown) => {
+        void this.options.saves.write(CONFIG_FILE, bytes).catch((error: unknown) => {
           this.options.notice(error instanceof Error ? error.message : String(error));
         }),
       readSave: (name) => this.options.saves.read(name),

@@ -32,8 +32,13 @@ export interface HimorogiRevision {
   readonly tracks: readonly string[];
   /** A voice line of every character in the configuration (0x1006E128). */
   readonly samples: readonly string[];
-  /** Line of the ninth character once its name is known. */
-  readonly hiddenSample: string;
+  /**
+   * A character whose name the configuration only shows once a flag is set, and its voice line
+   * from then on.
+   */
+  readonly hidden: {readonly character: number; readonly flag: number; readonly sample: string};
+  /** Clear flags of the endings; the last one belongs to the final route. */
+  readonly endings: readonly number[];
   /** Comments of the cast in the extras (0x1006DCF8). */
   readonly comments: readonly string[];
 }
@@ -141,7 +146,8 @@ const REVISIONS: Readonly<Record<string, HimorogiRevision>> = {
       'eri0420',
       'etc0001',
     ],
-    hiddenSample: 'eri0419',
+    hidden: {character: 8, flag: 0, sample: 'eri0419'},
+    endings: [1, 2, 3, 4, 5, 6, 7],
     comments: [
       'c01nk99',
       'c02or99',

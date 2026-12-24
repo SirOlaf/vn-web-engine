@@ -9,8 +9,8 @@ import {
   type SaveState,
   type Snapshot,
 } from '../../save-data.js';
-import type {HimorogiImage, HimorogiTextLayer} from '../host.js';
-import {MessageLayout} from '../text-layout.js';
+import type {HimorogiHost, HimorogiImage, HimorogiTextLayer} from '../host.js';
+import {MessageLayout, RUBY_SIZE} from '../text-layout.js';
 import {ConfirmDialog} from './confirm.js';
 import {
   blit,
@@ -55,22 +55,46 @@ interface DateCell {
   readonly cell: number;
 }
 /** `2025.11.16  19:47:10` in characters nine pixels apart. */
-function dateCells(date: SaveDate): DateCell[] {
+function dateCells([year, month, day, hour, minute, second]: SaveDate): DateCell[] {
   const two = (value: number): string => `${value}`.padStart(2, '0');
-  const day = `${`${date.year}`.padStart(4, ' ')}.${two(date.month)}.${two(date.day)}`;
-  const time = `${two(date.hour)}:${two(date.minute)}:${two(date.second)}`;
   const place = (text: string, left: number): DateCell[] =>
     [...text]
       .map((character, i) => ({x: left + 9 * i, cell: '0123456789.:'.indexOf(character)}))
       .filter(({cell}) => cell >= 0);
-  return [...place(day, 0), ...place(time, 106)];
+  return [
+    ...place(`${`${year}`.padStart(4, ' ')}.${two(month)}.${two(day)}`, 0),
+    ...place(`${two(hour)}:${two(minute)}:${two(second)}`, 106),
+  ];
+}
+
+const slotNumber = (page: number, index: number): number => index + SLOTS_PER_PAGE * page;
+
+function readPage(host: HimorogiHost, page: number): Promise<(Slot | null)[]> {
+  return Promise.all(SLOT_AREAS.map((_, i) => readSlot(host, slotNumber(page, i))));
+}
+/** What a slot shows; one that cannot be read looks empty. */
+function readSlot(host: HimorogiHost, slot: number): Promise<Slot | null> {
+  return decodeSlot(host, slot).catch(() => null);
+}
+async function decodeSlot(host: HimorogiHost, slot: number): Promise<Slot | null> {
+  const bytes = await host.readSave(saveFileName(slot));
+  const save = bytes && decodeSave(bytes);
+  if (!save) return null;
+  const preview = host.createTextLayer(330, 22, 'gothic');
+  // Line breaks and ruby are left out.
+  let x = 0;
+  for (const glyph of new MessageLayout(save.state.message, false).rest()) {
+    if (glyph.size === RUBY_SIZE || x >= PREVIEW_LENGTH * PREVIEW_SIZE) continue;
+    preview.add({...glyph, x, y: 0, size: PREVIEW_SIZE}, PREVIEW_COLOR);
+    x += PREVIEW_SIZE;
+  }
+  const thumbnail = await host.decodeImage(save.thumbnail).catch(() => null);
+  return {state: save.state, thumbnail, preview, date: dateCells(save.state.date)};
 }
 
 /** The saving and loading screens (0x10015590, 0x1000C380). */
 export class SlotScreen extends PageScreen {
   readonly name: 'save' | 'load';
-  private page: number;
-  private slots: (Slot | null)[] = [];
   private hovered = -1;
   private hoveredPage = -1;
   private closing = false;
@@ -80,6 +104,8 @@ export class SlotScreen extends PageScreen {
     context: ScreenContext,
     base: HimorogiImage,
     private readonly pictures: Pictures,
+    private page: number,
+    private slots: (Slot | null)[],
     /** What the saving screen writes; the loading screen has none. */
     private readonly snapshot: Snapshot | null,
     /** Opened from the title, which is where leaving returns to. */
@@ -87,7 +113,6 @@ export class SlotScreen extends PageScreen {
   ) {
     super(context, base, 1000, 1000);
     this.name = snapshot ? 'save' : 'load';
-    this.page = Math.min(PAGE_AREAS.length - 1, context.config.savePage);
   }
 
   static async load(
@@ -95,47 +120,27 @@ export class SlotScreen extends PageScreen {
     snapshot: Snapshot | null,
     overTitle: boolean,
   ): Promise<SlotScreen> {
-    const [base, parts, digits, numbers, panel, chapters] = await screenPictures(
-      context.host,
-      snapshot ? 'save_base.png' : 'load_base.png',
-      's_l_p.png',
-      'day.png',
-      'file.png',
-      's_l_panel.png',
-      'chapter.png',
-    );
+    const {host, config} = context;
+    const page = Math.min(PAGE_AREAS.length - 1, config.savePage);
+    const [[base, parts, digits, numbers, panel, chapters], slots] = await Promise.all([
+      screenPictures(
+        host,
+        snapshot ? 'save_base.png' : 'load_base.png',
+        's_l_p.png',
+        'day.png',
+        'file.png',
+        's_l_panel.png',
+        'chapter.png',
+      ),
+      readPage(host, page),
+    ]);
     const pictures = {parts, digits, numbers, panel, chapters};
-    const screen = new SlotScreen(context, base, pictures, snapshot, overTitle);
-    await screen.refresh();
-    return screen;
+    return new SlotScreen(context, base, pictures, page, slots, snapshot, overTitle);
   }
 
-  private slotNumber(index: number): number {
-    return index + SLOTS_PER_PAGE * this.page;
-  }
-
-  private async refresh(): Promise<void> {
-    this.slots = await Promise.all(SLOT_AREAS.map((_, i) => this.readSlot(this.slotNumber(i))));
-  }
-  /** What a slot shows; one that cannot be read looks empty. */
-  private readSlot(slot: number): Promise<Slot | null> {
-    return this.decodeSlot(slot).catch(() => null);
-  }
-  private async decodeSlot(slot: number): Promise<Slot | null> {
-    const {host} = this.context;
-    const bytes = await host.readSave(saveFileName(slot));
-    const save = bytes && decodeSave(bytes);
-    if (!save) return null;
-    const preview = host.createTextLayer(330, 22, 'gothic');
-    // Line breaks and ruby are left out.
-    let x = 0;
-    for (const glyph of new MessageLayout(save.state.message, false).rest()) {
-      if (glyph.size < 26 || x >= PREVIEW_LENGTH * PREVIEW_SIZE) continue;
-      preview.add({...glyph, x, y: 0, size: PREVIEW_SIZE}, PREVIEW_COLOR);
-      x += PREVIEW_SIZE;
-    }
-    const thumbnail = await host.decodeImage(save.thumbnail).catch(() => null);
-    return {state: save.state, thumbnail, preview, date: dateCells(save.state.date)};
+  private async turnTo(page: number): Promise<void> {
+    this.page = page;
+    this.slots = await readPage(this.context.host, page);
   }
 
   protected interact(now: number): ScreenAction | null {
@@ -143,7 +148,7 @@ export class SlotScreen extends PageScreen {
     const {input} = context;
     if (this.dialog) return this.confirm(this.dialog, now);
     this.hovered = hoveredArea(input, SLOT_AREAS);
-    const slot = this.slotNumber(this.hovered);
+    const slot = slotNumber(this.page, this.hovered);
     // The quick slot is only written by the message window; empty slots cannot be loaded.
     if (this.snapshot ? slot === QUICK_SLOT : !this.slots[this.hovered]) this.hovered = -1;
     this.hoveredPage = hoveredArea(input, PAGE_AREAS);
@@ -154,9 +159,8 @@ export class SlotScreen extends PageScreen {
       if (this.hovered >= 0) this.dialog = new ConfirmDialog(context);
       if (this.hoveredPage >= 0) {
         context.play('sys_ok');
-        this.page = this.hoveredPage;
+        context.wait(this.turnTo(this.hoveredPage));
         this.hoveredPage = -1;
-        context.wait(this.refresh());
       }
       if (this.closing) return this.cancel();
     } else if (input.right) {
@@ -183,16 +187,16 @@ export class SlotScreen extends PageScreen {
     return {kind: 'restore', state: chosen.state};
   }
   private async save(index: number, snapshot: Snapshot): Promise<void> {
-    const slot = this.slotNumber(index);
+    const slot = slotNumber(this.page, index);
     await this.context.save(slot, snapshot);
-    this.slots[index] = await this.readSlot(slot);
+    this.slots[index] = await readSlot(this.context.host, slot);
   }
 
   protected drawContents(): void {
     const {context, pictures, alpha} = this;
     const {parts} = pictures;
     SLOT_AREAS.forEach((area, i) => {
-      const slot = this.slotNumber(i);
+      const slot = slotNumber(this.page, i);
       this.drawSlot(area, i, slot, i === this.hovered ? alpha : Math.max(0, alpha - 100));
       if (context.config.lastSave === slot)
         blit(context, parts, [area[0], area[1] + 12], 12, 80, 554, 0, alpha);

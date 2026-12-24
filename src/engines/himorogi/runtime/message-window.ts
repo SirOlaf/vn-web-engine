@@ -91,9 +91,8 @@ export class MessageWindow {
     this.speaker = host.createTextLayer(640, 200);
   }
 
-  /** Loads the pictures once, and selects the normal window. */
+  /** Loads the pictures of every style. `select` has to follow before the window is used. */
   async load(): Promise<void> {
-    if (this.pictures) return this.select(0);
     const image = (name: string) => requirePicture(this.host, `system/${name}.png`);
     const [frame, menu, notices, gauge, wait, select, flower] = await Promise.all([
       image('window_frame'),
@@ -103,7 +102,6 @@ export class MessageWindow {
       image('click_wait'),
       image('select_p'),
       image('flower'),
-      this.select(0),
     ]);
     this.pictures = {frame, menu, notices, gauge, wait, select, flower};
   }

@@ -1,7 +1,7 @@
 import type {HimorogiImage} from '../host.js';
 import {
   blitWhole,
-  screenPicture,
+  screenPictures,
   Stage,
   type Screen,
   type ScreenAction,
@@ -25,17 +25,17 @@ export class StartupScreen implements Screen {
   private constructor(
     private readonly context: ScreenContext,
     private readonly pictures: readonly HimorogiImage[],
-    private readonly cleared: boolean,
   ) {
     this.stage = new Stage(context, FADE);
   }
+  private get cleared(): boolean {
+    return this.context.config.routeCleared;
+  }
 
   static async load(context: ScreenContext): Promise<StartupScreen> {
-    const {config, host, revision} = context;
-    const cleared = config.routeCleared;
-    const names = cleared ? revision.startup.cleared : revision.startup.first;
-    const pictures = await Promise.all(names.map((name) => screenPicture(host, name)));
-    return new StartupScreen(context, pictures, cleared);
+    const {cleared, first} = context.revision.startup;
+    const names = context.config.routeCleared ? cleared : first;
+    return new StartupScreen(context, await screenPictures(context.host, ...names));
   }
 
   update(now: number): ScreenAction | null {

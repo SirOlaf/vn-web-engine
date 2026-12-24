@@ -10,6 +10,8 @@ export interface SpritePlacement {
 }
 
 export const radians = (degrees: number): number => (degrees * Math.PI) / 180;
+/** Easing that starts fast and slows down as the angle reaches a right one. */
+export const easeLogarithmic = (angle: number): number => Math.log10(Math.sin(angle) * 9 + 1);
 
 /** A sprite movement, prepared by opcodes 72 and 73 and started by 74 (0x100224B0). */
 export class SpriteTween {
@@ -84,7 +86,7 @@ export class SpriteTween {
     let factor: number;
     switch (this.easing) {
       case 0:
-        factor = Math.log10(Math.sin(angle) * 9 + 1);
+        factor = easeLogarithmic(angle);
         break;
       case 1:
         factor = Math.sin(angle);

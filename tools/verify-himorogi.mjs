@@ -136,24 +136,19 @@ async function click(game, point) {
   game.input.clear();
   while (game.snapshot().mode === 'loading') await settle();
 }
-/** Loads the quick save of `saves` in a new game and returns the save that game writes. */
-async function reload(saves) {
-  const copy = new Map(saves);
-  const game = createGame(copy);
-  await game.start();
-  game.config.skipEffects = true;
-  while (game.snapshot().screen !== 'title') {
-    advance(game);
-    await settle();
-  }
-  // The title is passed over: its own screens load saves the same way.
-  await game.restore(decodeSave(saves.get(QUICK_FILE)).state, 1);
+/** Restores a save in a new game and returns the save that game writes. */
+async function reload(bytes) {
+  const written = new Map();
+  const game = createGame(written);
+  await game.start('scenario');
+  // The screens that load saves restore them the same way.
+  await game.restore(decodeSave(bytes).state, 1);
+  // A choice accepts input from its second frame on.
   advance(game);
-  copy.clear();
   advance(game);
   await click(game, QUICK_SAVE);
   game.dispose();
-  return copy.get(QUICK_FILE);
+  return written.get(QUICK_FILE);
 }
 
 // Saves of the original: their fields survive being read and written again.
@@ -170,7 +165,7 @@ for (const name of await readdir(join(root, 'save')).catch(() => [])) {
     save.state,
     new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4),
   );
-  const reloaded = await reload(new Map([[QUICK_FILE, bytes]]));
+  const reloaded = await reload(bytes);
   const same = Buffer.compare(withoutDate(reloaded), withoutDate(written)) === 0;
   if (!same) failures++;
   console.log(
@@ -188,7 +183,7 @@ let choices = 0,
   frames = 0,
   reloads = 0;
 const game = createGame(saves, (name) => visited.push(name));
-await game.startScenario();
+await game.start('scenario');
 /** The middle of an option. */
 const middle = ([left, top, right, bottom]) => [(left + right) >> 1, (top + bottom) >> 1];
 let messages = 0,
@@ -213,7 +208,7 @@ while (!ended() && visited.length < 500) {
     const saved = saves.get(QUICK_FILE);
     if (saved) {
       reloads++;
-      const again = await reload(saves);
+      const again = await reload(saved);
       if (!again || Buffer.compare(withoutDate(again), withoutDate(saved)) !== 0) {
         failures++;
         console.log(

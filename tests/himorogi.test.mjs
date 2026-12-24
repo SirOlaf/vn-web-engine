@@ -252,7 +252,8 @@ const REVISION = {
   titleMusic: {first: 'bgm14', cleared: 'bgm15'},
   tracks: ['bgm01', 'bgm14', 'bgm15'],
   samples: Array.from({length: 10}, (_, i) => `sample${i}`),
-  hiddenSample: 'hidden',
+  hidden: {character: 8, flag: 0, sample: 'hidden'},
+  endings: [1, 2, 3, 4, 5, 6, 7],
   comments: Array.from({length: 8}, (_, i) => `comment${i}`),
 };
 
@@ -310,8 +311,7 @@ async function play(
     random: () => 0,
   };
   const game = new HimorogiGame(host, REVISION, config);
-  if (opening) await game.start();
-  else await game.startScenario();
+  await game.start(opening ? 'logos' : 'scenario');
   let now = 0;
   const step = async (frames = 1) => {
     for (let i = 0; i < frames; i++) {
@@ -753,7 +753,7 @@ test('a save keeps the native layout', () => {
     chapter: 1,
     choice: 0,
     options: [],
-    date: {year: 2025, month: 11, day: 16, hour: 19, minute: 47, second: 10},
+    date: [2025, 11, 16, 19, 47, 10],
   };
   const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
   pixels.set([1, 2, 3, 255]);
@@ -928,11 +928,7 @@ test('a page of vertical text comes back with all its messages', async () => {
   await run.step(10);
   assert.equal(page(run), 'ああいい');
   await run.click(...at.quickSave);
-  const again = await play(script, {saves: run.saves, opening: true});
-  await again.click(500, 300);
-  await again.game.startScenario();
-  again.game.input.clear();
-  again.game.screens.length = 0;
+  const again = await play(script, {saves: run.saves});
   await again.until(() => again.game.snapshot().mode === 'message');
   await again.click(...at.quickLoad);
   await again.step(30);

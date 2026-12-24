@@ -42,11 +42,9 @@ export abstract class GalleryScreen extends PageScreen {
     else if (!input.left || !this.hoveredExit) return false;
     context.play(input.right ? 'sys_cancel' : 'sys_ok');
     input.clear();
-    this.beforeLeaving();
     this.leave(this.hoveredExit);
     return true;
   }
-  protected beforeLeaving(): void {}
 
   protected drawExit(): void {
     const {context, parts, hoveredExit} = this;

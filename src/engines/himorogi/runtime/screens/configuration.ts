@@ -65,8 +65,6 @@ const SAMPLE_AREAS = Array.from({length: SHOWN_CHARACTERS}, (_, i): Rect => {
     y = 99 * (i % 5) + 90;
   return [x, y, x + 30, y + 29];
 });
-/** The character whose name is only shown once flag 0 is set. */
-const HIDDEN_CHARACTER = 8;
 
 /** The value of a bar under the pointer. */
 function pointed(input: HimorogiInput, [left]: Rect): number {
@@ -161,9 +159,10 @@ export class ConfigurationScreen extends PageScreen {
     const {host, config} = this.context;
     const on = !this.isOn(key);
     this.context.play('sys_check');
-    config[key] = on;
+    // The game records the state of the display itself.
     if (key === 'fullScreen') host.display.setFullScreen(on);
-    if (key === 'stretch') host.display.setStretch(on);
+    else if (key === 'stretch') host.display.setStretch(on);
+    else config[key] = on;
   }
   private close(sound: string): null {
     this.context.play(sound);
@@ -271,10 +270,10 @@ class VoicePage extends PageScreen {
   }
   private playSample(character: number): void {
     const {context} = this;
-    const {samples, hiddenSample} = context.revision;
+    const {samples, hidden} = context.revision;
     this.sample = character;
-    const revealed = character === HIDDEN_CHARACTER && context.config.flag(0);
-    context.voice.play(revealed ? hiddenSample : samples[character]!, this.volume(character));
+    const revealed = character === hidden.character && context.config.flag(hidden.flag);
+    context.voice.play(revealed ? hidden.sample : samples[character]!, this.volume(character));
   }
   private close(sound: string): null {
     this.context.play(sound);
@@ -299,7 +298,7 @@ class VoicePage extends PageScreen {
         alpha,
       ),
     );
-    const name = context.config.flag(0) ? 34 : 0;
+    const name = context.config.flag(context.revision.hidden.flag) ? 34 : 0;
     blit(context, pictures.hidden, [771, 418], 140, 34, 0, name, alpha);
     if (this.hoveredSample >= 0)
       blit(context, parts, SAMPLE_AREAS[this.hoveredSample]!, 30, 29, 130, 30, alpha);

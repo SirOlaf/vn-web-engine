@@ -1,9 +1,9 @@
 import type {HimorogiImage} from '../host.js';
-import {ANSWERS, drawAnswer} from './confirm.js';
+import {ANSWERS, drawAnswer, NO} from './confirm.js';
 import {
   blit,
   blitWhole,
-  hoveredArea,
+  chooseButton,
   screenPictures,
   Stage,
   type Rect,
@@ -15,8 +15,7 @@ import {
 const FADE = 800;
 const TITLE = 0,
   QUIT = 1,
-  CANCEL = 2,
-  NO = 1;
+  CANCEL = 2;
 /** Return to the title, end the game, cancel. */
 const CHOICES: readonly Rect[] = [
   [468, 317, 690, 349],
@@ -82,25 +81,18 @@ export class ExitScreen implements Screen {
   }
 
   update(now: number): ScreenAction | null {
-    const {input} = this.context;
     if (this.phase === 'menu') {
-      this.hovered = hoveredArea(input, CHOICES);
-      if (input.right) this.hovered = CANCEL;
-      else if (!input.left) return null;
-      input.clear();
-      if (this.hovered < 0) return null;
-      this.choice = this.hovered;
-      this.context.play(this.choice === CANCEL ? 'sys_cancel' : 'sys_ok');
-      return this.enter(this.choice === CANCEL ? 'cancel' : 'chosen');
+      const {hovered, chosen} = chooseButton(this.context, CHOICES, CANCEL);
+      this.hovered = hovered;
+      if (!chosen) return null;
+      this.choice = hovered;
+      return this.enter(hovered === CANCEL ? 'cancel' : 'chosen');
     }
     if (this.phase === 'question') {
-      this.hovered = hoveredArea(input, ANSWERS);
-      if (input.right) this.hovered = NO;
-      else if (!input.left) return null;
-      input.clear();
-      if (this.hovered < 0) return null;
-      this.context.play(this.hovered === NO ? 'sys_cancel' : 'sys_ok');
-      if (this.hovered === NO) return this.enter('refused');
+      const {hovered, chosen} = chooseButton(this.context, ANSWERS, NO);
+      this.hovered = hovered;
+      if (!chosen) return null;
+      if (hovered === NO) return this.enter('refused');
       return this.choice === QUIT ? this.enter('quit', 2000, false) : this.enter('accepted');
     }
     if (!this.stage.update(now)) return null;

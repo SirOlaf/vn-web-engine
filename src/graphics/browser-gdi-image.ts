@@ -1,4 +1,4 @@
-import {decodeBmp} from '../formats/bmp.js';
+import {decodeBmp, encodeBmp32} from '../formats/bmp.js';
 import {decodePng} from '../formats/png/decode.js';
 import {encodePng} from '../formats/png/encode.js';
 import {decodeBrowserImage} from './browser-image.js';
@@ -391,32 +391,6 @@ function scan0Rgba(source: WindowsGdiScan0Bitmap): Uint8Array {
   return output;
 }
 
-function encodeBmp(width: number, height: number, rgba: Uint8Array): Uint8Array {
-  const row = width * 4,
-    result = new Uint8Array(54 + row * height);
-  const v = new DataView(result.buffer);
-  result[0] = 66;
-  result[1] = 77;
-  v.setUint32(2, result.length, true);
-  v.setUint32(10, 54, true);
-  v.setUint32(14, 40, true);
-  v.setInt32(18, width, true);
-  v.setInt32(22, height, true);
-  v.setUint16(26, 1, true);
-  v.setUint16(28, 32, true);
-  v.setUint32(34, row * height, true);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const input = (y * width + x) * 4,
-        out = 54 + ((height - 1 - y) * width + x) * 4;
-      result[out] = rgba[input + 2]!;
-      result[out + 1] = rgba[input + 1]!;
-      result[out + 2] = rgba[input]!;
-      result[out + 3] = rgba[input + 3]!;
-    }
-  return result;
-}
-
 function encodeTiff(width: number, height: number, rgba: Uint8Array): Uint8Array {
   // Baseline little-endian, uncompressed RGB plus one unassociated alpha sample.
   const entries = 11,
@@ -628,7 +602,10 @@ export class BrowserGdiImageCodec implements WindowsGdiImageCodecHost {
         {width, height} = source;
       switch (encoder.mime) {
         case 'image/bmp':
-          return encodeBmp(width, height, rgba);
+          return encodeBmp32(width, height, rgba, {
+            keepAlpha: true,
+            imageSize: rgba.length,
+          });
         case 'image/jpeg':
           return quality === null ? null : encodeJpeg(width, height, rgba, quality);
         case 'image/gif':

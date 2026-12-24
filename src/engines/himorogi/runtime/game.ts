@@ -33,6 +33,7 @@ import {GraphicsScreen} from './screens/graphics.js';
 import {MusicScreen} from './screens/music.js';
 import {QuickLoadPrompt} from './screens/quick-load.js';
 import {
+  endsEffects,
   titleTrack,
   type Screen,
   type ScreenAction,
@@ -112,8 +113,8 @@ export class HimorogiGame {
   private readonly effects: (ScriptSound | null)[] = [null, null];
   /** Files of the effect channels, which a save keeps. */
   private effectNames = ['', ''];
-  /** What `resume` plays again on the second effect channel. */
-  private resumedEffect: {name: string; loop: boolean} | null = null;
+  /** Whether the effect that `resume` plays again on the second channel loops, or null for none. */
+  private resumedLoop: boolean | null = null;
   private system: HimorogiSound | null = null;
 
   /** Runs records without waiting until an unread message or a choice (scene+8178). */
@@ -147,25 +148,25 @@ export class HimorogiGame {
     );
   }
 
-  /** Prepares the game and shows the logos before the title. */
-  async start(): Promise<void> {
+  /** Prepares the game, then shows the logos before the title or begins the scenario at once. */
+  async start(first: 'logos' | 'scenario' = 'logos'): Promise<void> {
     const {config, host} = this;
     this.begun = true;
     if (config.fullScreen) host.display.setFullScreen(true);
     const [startup, quickSave] = await Promise.all([
-      StartupScreen.load(this.context),
+      first === 'logos' ? StartupScreen.load(this.context) : null,
       host.readSave(saveFileName(QUICK_SLOT)),
       this.window.load(),
     ]);
     this.quickSaved = quickSave !== null;
-    this.screens.push(startup);
+    if (startup) this.screens.push(startup);
+    else await this.startScenario();
   }
 
   /** Begins a new game. */
-  async startScenario(): Promise<void> {
-    this.begun = true;
+  private async startScenario(): Promise<void> {
     this.reset();
-    await Promise.all([this.window.load(), this.loadScript('start.s')]);
+    await Promise.all([this.window.select(0), this.loadScript('start.s')]);
     this.mode = SCRIPT;
   }
 
@@ -182,7 +183,7 @@ export class HimorogiGame {
     this.message = this.chapter = 0;
     this.lastMessage = this.name = EMPTY;
     this.voiceName = this.bgmName = '';
-    this.resumedEffect = null;
+    this.resumedLoop = null;
     this.effectNames.fill('');
     this.options = [];
     this.fastForward = this.skipMode = this.autoMode = false;
@@ -529,23 +530,20 @@ export class HimorogiGame {
         refreshVolume: () => this.bgm?.setVolume(config.bgmVolume),
       },
       voice: {
-        play: (name, volume) => {
-          this.stopVoice();
-          this.voice = host.playSound(`voice/${name}.ogg`, false, volume);
-        },
+        play: (name, volume) => this.startVoice(name, volume),
         setVolume: (volume) => this.voice?.setVolume(volume),
         ended: () => this.voice?.ended() ?? false,
         stop: () => this.stopVoice(),
       },
       crossfade: (duration) => this.beginCrossfade(duration),
       crossfading: () => {
-        if (this.crossfade && (input.left || input.control || config.skipEffects)) {
+        if (this.crossfade && endsEffects({input, config})) {
           input.clear();
           this.crossfade = null;
         }
         return this.crossfade !== null;
       },
-      save: async (slot, snapshot) => void (await this.writeSave(slot, snapshot)),
+      save: (slot, snapshot) => this.writeSave(slot, snapshot),
     };
   }
 
@@ -657,14 +655,14 @@ export class HimorogiGame {
   }
   private saveDate(): SaveDate {
     const time = this.host.localTime();
-    return {
-      year: time.getFullYear(),
-      month: time.getMonth() + 1,
-      day: time.getDate(),
-      hour: time.getHours(),
-      minute: time.getMinutes(),
-      second: time.getSeconds(),
-    };
+    return [
+      time.getFullYear(),
+      time.getMonth() + 1,
+      time.getDate(),
+      time.getHours(),
+      time.getMinutes(),
+      time.getSeconds(),
+    ];
   }
   /** Returns false when the save could not be stored, which the player is told. */
   private async writeSave(slot: number, {state, thumbnail}: Snapshot): Promise<boolean> {
@@ -741,7 +739,7 @@ export class HimorogiGame {
     this.effectNames = [...state.effects];
     const [, effect] = state.effects;
     if (effect && before.loops) {
-      this.resumedEffect = {name: effect, loop: true};
+      this.resumedLoop = true;
       this.playEffect(1, effect, true);
     }
     this.mode = SCRIPT;
@@ -765,8 +763,7 @@ export class HimorogiGame {
   private async prepareRestore(state: SaveState) {
     const script = await this.host.readScript(state.script);
     if (!script) throw new Error(`The script ${state.script} is missing.`);
-    this.checkPlaces(script, state);
-    const before = this.recordsBefore(script, state.position);
+    const before = this.recordsBefore(script, state);
     const show = await this.scene.restore(state, state.solid ? before.color : null);
     await this.window.select(state.windowStyle); // Changes the window only once it is loaded.
     return {script, before, show};
@@ -775,29 +772,29 @@ export class HimorogiGame {
    * What the records before a position set that a save leaves out: the message number, the colour
    * of a background, and whether the second effect channel loops. The engine keeps the number and
    * the colour from before loading.
+   *
+   * Throws when the save continues where its script has no record, which would stop the game later.
    */
   private recordsBefore(
     script: Uint8Array,
-    end: number,
+    {mode, position, options}: SaveState,
   ): {message: number; color: number; loops: boolean} {
+    const choosing = mode === 'choice';
+    const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
     const found = {message: 0, color: 0, loops: true};
-    for (let at = 0; at < Math.min(end, script.length);) {
+    for (let at = 0; places.size && at < script.length;) {
+      places.delete(at);
       const {opcode, operands: a, next} = readScriptRecord(script, at);
-      if (opcode === 0x0c) found.message = a.u32(4);
+      if (at >= position) {
+        // Only the places the options lead to are still looked for.
+      } else if (opcode === 0x0c) found.message = a.u32(4);
       else if (opcode === 0x16) found.color = a.u32(4) & 0xffffff;
       else if ((opcode === 0x28 || opcode === 0x2d) && a.i8(2) === 1) found.loops = a.u8(3) === 1;
       at = next;
     }
-    return found;
-  }
-  /** Throws when a save continues where its script has no record, which would stop the game later. */
-  private checkPlaces(script: Uint8Array, {mode, position, options}: SaveState): void {
-    const choosing = mode === 'choice';
-    const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
-    for (let at = 0; places.size && at < script.length; at = readScriptRecord(script, at).next)
-      places.delete(at);
     if (places.size || (choosing && !options.length))
       throw new Error('It does not match its script.');
+    return found;
   }
 
   // Script.
@@ -952,25 +949,26 @@ export class HimorogiGame {
           loop = a.u8(3) === 1,
           name = decodeCp932(text);
         this.effectNames[channel] = name;
-        if (channel === 1) this.resumedEffect = {name, loop};
+        if (channel === 1) this.resumedLoop = loop;
         if (this.fastForward) return next;
         this.playEffect(channel, name, loop);
         if (record.opcode === 0x2d) this.effects[channel]!.fadeIn(this.now, a.u32(4));
         return next;
       }
       case 0x29:
-        this.effects[a.u8(2)]?.stop();
-        this.effects[a.u8(2)] = null;
-        this.effectNames[a.u8(2)] = '';
-        if (a.u8(2) === 1) this.resumedEffect = null;
+      case 0x2c: {
+        const channel = a.u8(2);
+        if (record.opcode === 0x2c) this.effects[channel]?.fadeOut(this.now, a.u32(4));
+        else {
+          this.effects[channel]?.stop();
+          this.effects[channel] = null;
+        }
+        this.effectNames[channel] = '';
+        if (channel === 1) this.resumedLoop = null;
         return next;
+      }
       case 0x2a:
         if (a.u8(2) !== 0 || this.autoMode) this.stopVoice();
-        return next;
-      case 0x2c:
-        this.effects[a.u8(2)]?.fadeOut(this.now, a.u32(4));
-        this.effectNames[a.u8(2)] = '';
-        if (a.u8(2) === 1) this.resumedEffect = null;
         return next;
       case 0x35:
         if (!this.fastForward) this.window.animateGauge(a.u8(3), this.now);
@@ -1161,8 +1159,7 @@ export class HimorogiGame {
         this.stopBgm();
         if (this.bgmName) this.playBgm(this.bgmName);
         this.stopEffects();
-        if (this.resumedEffect)
-          this.playEffect(1, this.resumedEffect.name, this.resumedEffect.loop);
+        if (this.resumedLoop !== null) this.playEffect(1, this.effectNames[1]!, this.resumedLoop);
         then?.();
       }),
     );
@@ -1253,16 +1250,15 @@ export class HimorogiGame {
     this.effects.fill(null);
   }
   private playVoice(name = this.voiceName): void {
-    this.stopVoice();
-    if (!name) return;
+    if (!name) return this.stopVoice();
     const prefix = name.slice(0, 3).toLowerCase();
     const listed = this.revision.voices.indexOf(prefix);
     const character = listed < 0 ? this.revision.voices.length : listed;
-    this.voice = this.host.playSound(
-      `voice/${name}.ogg`,
-      false,
-      this.config.voiceVolume(character),
-    );
+    this.startVoice(name, this.config.voiceVolume(character));
+  }
+  private startVoice(name: string, volume: number): void {
+    this.stopVoice();
+    this.voice = this.host.playSound(`voice/${name}.ogg`, false, volume);
   }
   private stopVoice(): void {
     this.voice?.stop();

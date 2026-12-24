@@ -71,9 +71,9 @@ function openChannel(database: string): BroadcastChannel | null {
  * Snapshots are served from the last committed state this instance observed. A commit by any
  * instance invalidates the others: synchronously within this realm, and through a
  * BroadcastChannel for other tabs and workers. Updates always read the database inside their
- * readwrite transaction, so cross-tab writes still serialize. A `put` replaces one record
- * without reading the others. Snapshot values are shared with
- * the cache and must be treated as read-only.
+ * readwrite transaction, so cross-tab writes still serialize. `get`, `keys` and `put` leave the
+ * values of the other records alone, and do not fill the cache. Values that are read are shared
+ * with the cache and must be treated as read-only.
  */
 export class IndexedDbStore implements RecordStore {
   private closed = false;
@@ -253,6 +253,32 @@ export class IndexedDbStore implements RecordStore {
       return Promise.resolve(new Map(this.cache));
     }
     return this.transaction();
+  }
+  /** Runs one request in a transaction of its own. */
+  private read<T>(request: (records: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    if (this.closed) return Promise.reject(new Error('Storage is closed'));
+    return new Promise((resolve, reject) => {
+      const reading = request(this.db.transaction('records').objectStore('records'));
+      reading.onsuccess = () => resolve(reading.result);
+      reading.onerror = () => reject(reading.error ?? new Error('Cannot read persistent storage'));
+    });
+  }
+  /** One record, or null when there is none. */
+  async get(key: string): Promise<Uint8Array | null> {
+    if (this.cache !== null) return this.cache.get(key) ?? null;
+    const value: unknown = await this.read((records) => records.get(key));
+    if (value === undefined) return null;
+    if (!(value instanceof Uint8Array)) throw new Error('Corrupt storage record');
+    return value;
+  }
+  /** The names of all records, without their values. */
+  async keys(): Promise<string[]> {
+    if (this.cache !== null) return [...this.cache.keys()];
+    const keys = await this.read((records) => records.getAllKeys());
+    return keys.map((key) => {
+      if (typeof key !== 'string') throw new Error('Corrupt storage record');
+      return key;
+    });
   }
   async update(change: (records: Map<string, Uint8Array>) => void): Promise<void> {
     await this.transaction(change);

@@ -28,7 +28,7 @@
       r.onblocked = () => reject(new Error('cleanup blocked'));
     });
   }
-  /** `put` against the caches of two stores, other writers and other tabs. */
+  /** `put`, `get` and `keys` against the caches of two stores, other writers and other tabs. */
   bind('#put', async () => {
     const ns = ['platform-put', crypto.randomUUID()];
     const store = await IndexedDbStore.open(ns),
@@ -42,7 +42,17 @@
     }
   });
   async function putContract(ns, store, other) {
-    const value = async (from, key) => [...((await from.snapshot()).get(key) ?? [])];
+    // Reading one record agrees with reading them all, whether or not the store has a cache.
+    const value = async (from, key) => {
+      const alone = await from.get(key),
+        names = (await from.keys()).sort();
+      const records = await from.snapshot();
+      equal([...(alone ?? [])], [...(records.get(key) ?? [])], `get agrees on ${key}`);
+      equal(names, [...records.keys()].sort(), 'keys agree');
+      equal([...((await from.get(key)) ?? [])], [...(alone ?? [])], `the cache agrees on ${key}`);
+      return [...(alone ?? [])];
+    };
+    equal([await store.get('missing'), await store.keys()], [null, []], 'an empty store');
     await store.update((records) => {
       records.set('kept', Uint8Array.of(1));
       records.set('put', Uint8Array.of(1));
@@ -103,6 +113,8 @@
       return written;
     });
     await rejects(() => last.put('last', Uint8Array.of(9)), /closed/);
+    await rejects(() => last.get('last'), /closed/);
+    await rejects(() => last.keys(), /closed/);
     equal(await value(store, 'last'), [8], 'a write outlives its store');
   }
   /** Runs a write; it has to settle, and the channel other tabs listen on has to report it. */

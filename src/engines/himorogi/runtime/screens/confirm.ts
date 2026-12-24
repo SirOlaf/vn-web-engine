@@ -1,11 +1,13 @@
 import type {HimorogiImage} from '../host.js';
-import {blit, hoveredArea, Stage, type Rect, type ScreenContext} from './screen.js';
+import {blit, chooseButton, Stage, type Rect, type ScreenContext} from './screen.js';
 
 /** Yes and no, in the same places below every question. */
 export const ANSWERS: readonly Rect[] = [
   [527, 379, 598, 413],
   [682, 379, 753, 413],
 ];
+/** The answer the right button gives. */
+export const NO = 1;
 
 /** Draws a question over the dimmed screen; `dim` is where its picture has the dark colour. */
 export function drawQuestion(
@@ -53,7 +55,6 @@ export class ConfirmDialog {
   /** Reports a yes when it is given, and the end of the fade that follows either answer. */
   update(now: number): 'yes' | 'closed' | null {
     const {context} = this;
-    const {input} = context;
     if (this.phase === 'open') {
       const done = this.stage.update(now);
       this.alpha = this.stage.alpha;
@@ -65,12 +66,9 @@ export class ConfirmDialog {
       this.alpha = 255 - this.stage.alpha;
       return done ? 'closed' : null;
     }
-    this.hovered = hoveredArea(input, ANSWERS);
-    if (input.right) this.hovered = 1;
-    else if (!input.left) return null;
-    input.clear();
-    if (this.hovered < 0) return null;
-    context.play(this.accepted ? 'sys_ok' : 'sys_cancel');
+    const {hovered, chosen} = chooseButton(context, ANSWERS, NO);
+    this.hovered = hovered;
+    if (!chosen) return null;
     this.phase = 'close';
     this.stage = new Stage(context, 500);
     return this.accepted ? 'yes' : null;

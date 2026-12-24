@@ -68,8 +68,8 @@ export interface ScreenContext {
   crossfade(duration: number): void;
   /** A crossfade is still running. The player can end it. */
   crossfading(): boolean;
-  /** Writes a save, or tells the player why it could not be stored. */
-  save(slot: number, snapshot: Snapshot): Promise<void>;
+  /** Writes a save. Returns false when it could not be stored, which the player is told. */
+  save(slot: number, snapshot: Snapshot): Promise<boolean>;
 }
 
 export type Rect = readonly [left: number, top: number, right: number, bottom: number];
@@ -121,6 +121,11 @@ export function blitWhole(
 export const flash = (progress: number): number =>
   Math.trunc(Math.sin(radians(180 * progress)) * 255);
 
+/** The player ends a fade early, or has turned such effects off. */
+export function endsEffects({input, config}: Pick<ScreenContext, 'input' | 'config'>): boolean {
+  return input.left || input.control || config.skipEffects;
+}
+
 /** A timed stage of a screen, which the player can end early. */
 export class Stage {
   progress = 0;
@@ -135,11 +140,10 @@ export class Stage {
   /** Returns true once the stage is over. */
   update(now: number): boolean {
     this.started ??= now;
-    const {input, config} = this.context;
     this.progress = Math.min(1, (now - this.started) / this.duration);
-    if (this.hurry && (input.left || input.control || config.skipEffects)) this.progress = 1;
+    if (this.hurry && endsEffects(this.context)) this.progress = 1;
     if (this.progress < 1) return false;
-    input.clear();
+    this.context.input.clear();
     return true;
   }
   /** Opacity that grows with the stage. */
@@ -230,4 +234,20 @@ export abstract class PageScreen implements Screen {
 /** Index of the area under the pointer, or -1. */
 export function hoveredArea(input: HimorogiInput, areas: readonly Rect[]): number {
   return areas.findIndex((area) => input.inside(area));
+}
+/**
+ * The button under the pointer, and whether the player chose it, which is heard. The right button
+ * chooses the one that cancels.
+ */
+export function chooseButton(
+  {input, play}: Pick<ScreenContext, 'input' | 'play'>,
+  areas: readonly Rect[],
+  cancel: number,
+): {readonly hovered: number; readonly chosen: boolean} {
+  const hovered = input.right ? cancel : hoveredArea(input, areas);
+  if (!input.left && !input.right) return {hovered, chosen: false};
+  input.clear();
+  if (hovered < 0) return {hovered, chosen: false};
+  play(hovered === cancel ? 'sys_cancel' : 'sys_ok');
+  return {hovered, chosen: true};
 }

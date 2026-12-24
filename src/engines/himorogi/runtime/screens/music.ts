@@ -68,10 +68,11 @@ export class MusicScreen extends GalleryScreen {
     this.track = (track + this.tracks.length) % this.tracks.length;
     this.context.music.play(this.playing ? this.tracks[this.track]! : null);
   }
-  protected override beforeLeaving(): void {
+  /** Brings the music of the title back. */
+  protected override leave(destination: 'close' | 'title'): null {
     const title = titleTrack(this.context);
-    if (this.playing && this.tracks[this.track] === title) return;
-    this.context.music.play(title);
+    if (!this.playing || this.tracks[this.track] !== title) this.context.music.play(title);
+    return super.leave(destination);
   }
 
   protected drawContents(): void {

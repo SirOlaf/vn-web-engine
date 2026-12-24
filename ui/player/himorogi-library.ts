@@ -31,11 +31,11 @@ async function withSaves<T>(
   }
 }
 export function listHimorogiSaves(game: HimorogiActiveGame): Promise<string[]> {
-  return withSaves(game, async (store) => [...(await store.snapshot()).keys()].sort());
+  return withSaves(game, async (store) => (await store.keys()).sort());
 }
 export function readHimorogiSave(game: HimorogiActiveGame, name: string): Promise<Uint8Array> {
   return withSaves(game, async (store) => {
-    const bytes = (await store.snapshot()).get(name.toUpperCase());
+    const bytes = await store.get(name.toUpperCase());
     if (!bytes) throw new Error('This file has not been saved yet.');
     return bytes;
   });

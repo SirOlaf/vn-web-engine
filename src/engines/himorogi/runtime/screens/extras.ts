@@ -1,6 +1,5 @@
 import {pictureIndex} from '../../config.js';
 import type {HimorogiImage} from '../host.js';
-import {ENDING_FLAGS} from './endings.js';
 import {
   blit,
   hoveredArea,
@@ -45,13 +44,13 @@ export class ExtrasScreen extends PageScreen {
     const {config, revision} = this.context;
     switch (screen) {
       case 'music':
-        return config.isCleared(ENDING_FLAGS.at(-1)!);
+        return config.isCleared(revision.endings.at(-1)!);
       case 'voices':
         return revision.pictures.every((row, i) =>
           row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
         );
       case 'comics':
-        return ENDING_FLAGS.every((flag) => config.isCleared(flag));
+        return revision.endings.every((flag) => config.isCleared(flag));
       default:
         return true;
     }
