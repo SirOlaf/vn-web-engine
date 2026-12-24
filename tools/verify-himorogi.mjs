@@ -99,7 +99,7 @@ function createGame(saves, onScript = () => {}) {
         drawCaptured() {},
         thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4),
       },
-      display: {fullScreen: false, setFullScreen() {}, setStretch() {}},
+      display: {fullScreen: false, setFullScreen() {}, stretch: false, setStretch() {}},
       loadImage: async (path) => (has(path) ? pictureSize(path) : null),
       decodeImage: async () => ({width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT}),
       prefetchImage() {},

@@ -127,6 +127,8 @@ export class HimorogiGame {
   /** Where the records of the latest choice begin, which is where a save continues. */
   private choicePosition = 0;
   private readonly notice = new QuickSaveNotice();
+  /** The game has begun, so the configuration holds what was stored and may be written. */
+  private begun = false;
   private quickSaved = false;
   private pictures = new Map<string, number>();
 
@@ -148,7 +150,7 @@ export class HimorogiGame {
   /** Prepares the game and shows the logos before the title. */
   async start(): Promise<void> {
     const {config, host} = this;
-    if (config.stretch) host.display.setStretch(true);
+    this.begun = true;
     if (config.fullScreen) host.display.setFullScreen(true);
     const [startup, quickSave] = await Promise.all([
       StartupScreen.load(this.context),
@@ -161,6 +163,7 @@ export class HimorogiGame {
 
   /** Begins a new game. */
   async startScenario(): Promise<void> {
+    this.begun = true;
     this.reset();
     await Promise.all([this.window.load(), this.loadScript('start.s')]);
     this.mode = SCRIPT;
@@ -255,9 +258,15 @@ export class HimorogiGame {
     };
   }
 
-  /** Saves what the player has read and seen since the configuration was last written. */
+  /**
+   * Saves what the player has read and seen since the configuration was last written. Does
+   * nothing before the game begins, when the stored configuration may not have been read.
+   */
   saveProgress(): void {
-    this.config.fullScreen = this.host.display.fullScreen;
+    if (!this.begun) return;
+    const {display} = this.host;
+    this.config.fullScreen = display.fullScreen;
+    this.config.stretch = display.stretch;
     if (!this.config.changed) return;
     this.config.changed = false;
     this.host.saveConfig(this.config.bytes);
@@ -605,15 +614,15 @@ export class HimorogiGame {
 
   /** Crossfades to the title. Its opening also forgets the scenario and starts the music. */
   private showTitle(opening: boolean, duration: number): void {
-    this.defer(
-      TitleScreen.load(this.context, opening).then((title) => {
-        this.beginCrossfade(duration);
-        this.screens.splice(0, this.screens.length, title);
-        if (!opening) return;
-        this.reset();
-        this.playBgm(titleTrack(this.context));
-      }),
-    );
+    this.defer(this.loadTitle(opening, duration));
+  }
+  private async loadTitle(opening: boolean, duration: number): Promise<void> {
+    const title = await TitleScreen.load(this.context, opening);
+    this.beginCrossfade(duration);
+    this.screens.splice(0, this.screens.length, title);
+    if (!opening) return;
+    this.reset();
+    this.playBgm(titleTrack(this.context));
   }
 
   // Saves.
@@ -692,13 +701,24 @@ export class HimorogiGame {
     );
   }
 
-  /** Shows the scenario of a save (0x10017ED0, 0x10028F80). */
+  /**
+   * Shows the scenario of a save (0x10017ED0, 0x10028F80). A save that cannot be shown leaves the
+   * scenario as it is, and the player is told.
+   */
   private async restore(state: SaveState, crossfade?: number): Promise<void> {
-    const script = await this.host.readScript(state.script);
-    if (!script) throw new Error(`The script ${state.script} is missing.`);
-    const before = this.recordsBefore(script, state.position);
-    const show = await this.scene.restore(state, state.solid ? before.color : null);
-    await this.window.select(state.windowStyle);
+    let prepared;
+    try {
+      prepared = await this.prepareRestore(state);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.host.notice(`The save could not be loaded: ${reason}`);
+      // The screen that asked gives way to what is below it.
+      if (this.screens[0] instanceof TitleScreen) return this.loadTitle(false, 1000);
+      this.beginCrossfade(crossfade ?? 1000);
+      this.screens.length = 0;
+      return;
+    }
+    const {script, before, show} = prepared;
     // The canvas still shows the frame before the save.
     if (crossfade !== undefined) {
       this.beginCrossfade(crossfade);
@@ -741,6 +761,16 @@ export class HimorogiGame {
     }
     this.prefetch(this.position);
   }
+  /** Loads what a save needs. Fails before anything of the running scenario changes. */
+  private async prepareRestore(state: SaveState) {
+    const script = await this.host.readScript(state.script);
+    if (!script) throw new Error(`The script ${state.script} is missing.`);
+    this.checkPlaces(script, state);
+    const before = this.recordsBefore(script, state.position);
+    const show = await this.scene.restore(state, state.solid ? before.color : null);
+    await this.window.select(state.windowStyle); // Changes the window only once it is loaded.
+    return {script, before, show};
+  }
   /**
    * What the records before a position set that a save leaves out: the message number, the colour
    * of a background, and whether the second effect channel loops. The engine keeps the number and
@@ -759,6 +789,15 @@ export class HimorogiGame {
       at = next;
     }
     return found;
+  }
+  /** Throws when a save continues where its script has no record, which would stop the game later. */
+  private checkPlaces(script: Uint8Array, {mode, position, options}: SaveState): void {
+    const choosing = mode === 'choice';
+    const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
+    for (let at = 0; places.size && at < script.length; at = readScriptRecord(script, at).next)
+      places.delete(at);
+    if (places.size || (choosing && !options.length))
+      throw new Error('It does not match its script.');
   }
 
   // Script.

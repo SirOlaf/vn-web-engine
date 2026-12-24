@@ -54,8 +54,11 @@ opcodes its scripts use; differences belong in `HimorogiRevision`.
   not started again.
 - Thumbnails are averaged. The original picks single pixels.
 - The setting that moves the pointer is kept but has no effect, as a page cannot move it.
-- The aspect ratio setting applies to the player's full screen. Leaving the game returns to the player
-  page.
+- The aspect ratio setting is the stretch option of the player page, which the browser keeps for all
+  games. `config.dat` records it, but an imported one does not change it. Leaving the game returns to
+  the player page.
+- A save that does not match its script is refused with a message, and the scenario goes on.
+- Changing the music volume does not bring back music that has faded out.
 - The scenario stands still while its tab is hidden; music and voices play on.
 - Text uses the browser's rendering of ＭＳ 明朝, or another Mincho font where it is missing.
 

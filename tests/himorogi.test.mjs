@@ -12,6 +12,7 @@ import {
   THUMBNAIL_WIDTH,
 } from '../dist/engines/himorogi/save-data.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {ScriptSound} from '../dist/engines/himorogi/runtime/sound.js';
 import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
 import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
@@ -283,7 +284,12 @@ async function play(
       drawCaptured: (alpha) => drawn.push(['captured', alpha]),
       thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4).fill(7),
     },
-    display: {fullScreen: false, setFullScreen() {}, setStretch() {}},
+    display: {
+      fullScreen: false,
+      setFullScreen: (on) => void (host.display.fullScreen = on),
+      stretch: false,
+      setStretch: (on) => void (host.display.stretch = on),
+    },
     decodeImage: async () => ({path: 'thumbnail', width: 142, height: 80}),
     readSave: async (name) => saves.get(name) ?? null,
     writeSave: async (name, bytes) => void saves.set(name, bytes),
@@ -331,7 +337,7 @@ async function play(
     assert.ok(done(), `still ${JSON.stringify(game.snapshot())}`);
   };
   return {
-    ...{game, config, log, drawn, layers, saves, step, click, until, screen},
+    ...{game, host, config, log, drawn, layers, saves, step, click, until, screen},
     /** The scenario gave way to the logos or the title. */
     ended: () => screen() === 'startup' || screen() === 'title',
     quit: () => quit,
@@ -1113,4 +1119,129 @@ test('a cleared route changes the title and opens the extras', async () => {
   );
   await run.click(...at.closeExtra);
   await run.until(() => run.screen() === 'title');
+});
+
+test('a volume change keeps a fade going and does not bring back faded music', () => {
+  const volumes = [];
+  const sound = new ScriptSound({setVolume: (value) => volumes.push(value)}, 80);
+  sound.fadeOut(0, 1000);
+  sound.update(500);
+  sound.setVolume(40);
+  assert.deepEqual(volumes, [80, 40, 20]);
+  sound.update(750);
+  sound.update(1000);
+  sound.setVolume(100);
+  sound.update(2000);
+  assert.deepEqual(volumes.slice(3), [10, 0, 0]);
+  sound.fadeIn(2000, 1000);
+  sound.update(2500);
+  sound.setVolume(60);
+  sound.update(3000);
+  sound.setVolume(70);
+  assert.deepEqual(volumes.slice(6), [0, 50, 30, 60, 70]);
+});
+
+test('nothing is saved before the stored configuration has been read', async () => {
+  const saved = [];
+  const host = {
+    createTextLayer: () => ({}),
+    display: {fullScreen: true, stretch: true},
+    saveConfig: (bytes) => saved.push(bytes),
+  };
+  // The player opens the game in full screen and leaves while its files are still loading.
+  const game = new HimorogiGame(host, REVISION, new HimorogiConfig());
+  game.saveProgress();
+  game.dispose();
+  assert.equal(saved.length, 0);
+
+  const run = await play(STORY);
+  run.log.length = 0;
+  run.host.display.fullScreen = true;
+  run.game.saveProgress();
+  assert.ok(run.config.fullScreen);
+  assert.deepEqual(run.log, ['save']);
+});
+
+test('a save that does not match its script leaves the game running', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickSave);
+  await run.step(110);
+  const good = run.saves.get('SAVEDATA00.DAT');
+  const {state} = decodeSave(good);
+  const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
+  const option = {text: encodeCp932('はい'), target: 1};
+  const damaged = [
+    {...state, script: 'gone.s'},
+    {...state, position: state.position + 1},
+    {...state, position: 0xffffff},
+    {...state, mode: 'choice', options: [option]},
+    {...state, mode: 'choice', options: []},
+  ];
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().message === 8);
+  await run.step(10);
+  const before = run.game.snapshot();
+  for (const bad of damaged) {
+    run.saves.set('SAVEDATA00.DAT', encodeSave(bad, pixels));
+    run.log.length = 0;
+    await run.click(...at.quickLoad);
+    await run.step(30);
+    await run.click(...at.yes);
+    await run.until(() => run.screen() === null);
+    assert.equal(run.log.filter((entry) => /could not be loaded/.test(entry)).length, 1);
+    assert.deepEqual(run.game.snapshot(), before);
+  }
+  // The slot screen gives way to the scenario as well.
+  await run.click(...at.load);
+  await run.step(60);
+  await run.click(...at.slot(0));
+  await run.step(40);
+  await run.click(...at.yes);
+  await run.until(() => run.screen() === null);
+  assert.deepEqual(run.game.snapshot(), before);
+  run.saves.set('SAVEDATA00.DAT', good);
+  await run.step(60);
+  await run.click(...at.quickLoad);
+  await run.step(30);
+  await run.click(...at.yes);
+  await run.until(() => run.screen() === null);
+  assert.equal(run.game.snapshot().message, 7);
+
+  // From the title, the menu comes back.
+  run.saves.set('SAVEDATA00.DAT', encodeSave(damaged[0], pixels));
+  const title = await play(STORY, {saves: run.saves, opening: true});
+  await title.until(() => title.screen() === 'title', 15);
+  for (let i = 0; i < 3; i++) await title.click(100, 100);
+  await title.click(...at.titleItem(1));
+  await title.until(() => title.screen() === 'load');
+  await title.step(60);
+  await title.click(...at.slot(0));
+  await title.step(40);
+  await title.click(...at.yes);
+  await title.until(() => title.screen() === 'title');
+  await title.step(60);
+  await title.click(...at.titleItem(0));
+  await title.until(() => title.game.snapshot().mode === 'message');
+});
+
+test('the stretch setting follows the display of the page', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  run.host.display.stretch = true;
+  await run.click(...at.configuration);
+  await run.step(90);
+  // Its box for off can be ticked, although the configuration did not know of the page's choice.
+  await run.click(768, 483);
+  assert.ok(!run.host.display.stretch);
+  await run.click(873, 483);
+  assert.ok(run.host.display.stretch);
+  // Changed by the page while the game runs, it is recorded; starting again keeps the page's choice.
+  run.host.display.stretch = false;
+  run.game.saveProgress();
+  assert.ok(!run.config.stretch);
+  const config = new HimorogiConfig();
+  config.stretch = true;
+  const again = await play(STORY, {config, opening: true});
+  assert.ok(!again.host.display.stretch);
 });

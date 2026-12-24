@@ -154,6 +154,9 @@ function run({files, revision, saves}: Installation): void {
         return displayHost.isExpanded;
       },
       setFullScreen: (on) => displayHost.setFullscreen(on),
+      get stretch() {
+        return displayHost.scaling === 'stretch';
+      },
       setStretch: (on) => displayHost.setScaling(on ? 'stretch' : 'fit'),
     },
     notice: report,

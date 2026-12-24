@@ -44,7 +44,8 @@ export interface HimorogiCanvas {
 export interface HimorogiDisplay {
   readonly fullScreen: boolean;
   setFullScreen(on: boolean): void;
-  /** Whether full screen ignores the proportions of the game. */
+  /** Full screen ignores the proportions of the game. The host remembers this choice. */
+  readonly stretch: boolean;
   setStretch(on: boolean): void;
 }
 

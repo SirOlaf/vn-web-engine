@@ -109,7 +109,8 @@ export class ConfigurationScreen extends PageScreen {
 
   private isOn(key: Switch): boolean {
     const {host, config} = this.context;
-    return key === 'fullScreen' ? host.display.fullScreen : config[key];
+    // The page has controls of its own for the display.
+    return key === 'fullScreen' || key === 'stretch' ? host.display[key] : config[key];
   }
 
   protected interact(now: number): ScreenAction | null {
