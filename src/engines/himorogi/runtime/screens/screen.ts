@@ -1,7 +1,7 @@
 import type {HimorogiConfig} from '../../config.js';
 import type {HimorogiRevision} from '../../revision.js';
-import type {SaveState} from '../../save-data.js';
-import type {HimorogiHost, HimorogiImage} from '../host.js';
+import type {SaveState, Snapshot} from '../../save-data.js';
+import {requirePicture, type HimorogiHost, type HimorogiImage} from '../host.js';
 import type {HimorogiInput} from '../input.js';
 import {radians} from '../tween.js';
 
@@ -68,22 +68,29 @@ export interface ScreenContext {
   crossfade(duration: number): void;
   /** A crossfade is still running. The player can end it. */
   crossfading(): boolean;
-  readonly saves: ScreenSaves;
-}
-
-export interface ScreenSaves {
-  read(slot: number): Promise<Uint8Array | null>;
-  /** Saves the scenario as it was when the screen above it was opened. */
-  write(slot: number): Promise<void>;
+  /** Writes a save, or tells the player why it could not be stored. */
+  save(slot: number, snapshot: Snapshot): Promise<void>;
 }
 
 export type Rect = readonly [left: number, top: number, right: number, bottom: number];
 
 /** Loads a picture a screen cannot do without. */
-export async function screenPicture(host: HimorogiHost, name: string): Promise<HimorogiImage> {
-  const image = await host.loadImage(`system/${name}`);
-  if (!image) throw new Error(`The picture system/${name} is missing.`);
-  return image;
+export function screenPicture(host: HimorogiHost, name: string): Promise<HimorogiImage> {
+  return requirePicture(host, `system/${name}`);
+}
+/** Loads the pictures of a screen together. */
+export function screenPictures<const Names extends readonly string[]>(
+  host: HimorogiHost,
+  ...names: Names
+): Promise<{-readonly [K in keyof Names]: HimorogiImage}> {
+  const pictures = Promise.all(names.map((name) => screenPicture(host, name)));
+  return pictures as Promise<{-readonly [K in keyof Names]: HimorogiImage}>;
+}
+
+/** Track of the title, which changes once a route is cleared. */
+export function titleTrack({config, revision}: Pick<ScreenContext, 'config' | 'revision'>): string {
+  const {cleared, first} = revision.titleMusic;
+  return config.routeCleared ? cleared : first;
 }
 
 /** Draws part of a picture in its own size. */
@@ -182,6 +189,10 @@ export abstract class PageScreen implements Screen {
   }
   protected get flashing(): boolean {
     return this.phase === 'flash';
+  }
+  /** What is below the page is visible. */
+  get fading(): boolean {
+    return this.phase === 'open' || this.phase === 'close';
   }
 
   update(now: number): ScreenAction | null {

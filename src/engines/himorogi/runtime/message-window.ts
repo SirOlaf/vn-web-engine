@@ -3,6 +3,7 @@ import type {HimorogiRevision} from '../revision.js';
 import type {ChoicePictures} from './choice.js';
 import {
   loadPicture,
+  requirePicture,
   type HimorogiHost,
   type HimorogiImage,
   type HimorogiTextLayer,
@@ -93,11 +94,7 @@ export class MessageWindow {
   /** Loads the pictures once, and selects the normal window. */
   async load(): Promise<void> {
     if (this.pictures) return this.select(0);
-    const image = async (name: string): Promise<HimorogiImage> => {
-      const loaded = await this.host.loadImage(`system/${name}.png`);
-      if (!loaded) throw new Error(`The picture system/${name}.png is missing.`);
-      return loaded;
-    };
+    const image = (name: string) => requirePicture(this.host, `system/${name}.png`);
     const [frame, menu, notices, gauge, wait, select, flower] = await Promise.all([
       image('window_frame'),
       image('window_menu'),

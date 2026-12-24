@@ -1,9 +1,11 @@
+import {pictureIndex} from '../../config.js';
 import type {HimorogiImage} from '../host.js';
+import {ENDING_FLAGS} from './endings.js';
 import {
   blit,
   hoveredArea,
   PageScreen,
-  screenPicture,
+  screenPictures,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -14,8 +16,6 @@ const ENTRIES: readonly {readonly screen: ScreenName; readonly area: Rect}[] = (
   ['graphics', 'music', 'voices', 'comics', 'endings'] as const
 ).map((screen, i) => ({screen, area: [78 + 231 * i, 248, 278 + 231 * i, 368]}));
 const CLOSE_AREA: Rect = [1194, 650, 1232, 683];
-/** Clear flags of the endings; the last one belongs to the final route. */
-const ENDINGS = [1, 2, 3, 4, 5, 6, 7];
 
 /** The menu of the extras (0x1002F930). */
 export class ExtrasScreen extends PageScreen {
@@ -32,10 +32,11 @@ export class ExtrasScreen extends PageScreen {
   }
 
   static async load(context: ScreenContext): Promise<ExtrasScreen> {
-    const [base, parts] = await Promise.all([
-      screenPicture(context.host, 'view_menu_base.png'),
-      screenPicture(context.host, 'view_menu_p.png'),
-    ]);
+    const [base, parts] = await screenPictures(
+      context.host,
+      'view_menu_base.png',
+      'view_menu_p.png',
+    );
     return new ExtrasScreen(context, base, parts);
   }
 
@@ -44,13 +45,13 @@ export class ExtrasScreen extends PageScreen {
     const {config, revision} = this.context;
     switch (screen) {
       case 'music':
-        return config.isCleared(ENDINGS.at(-1)!);
+        return config.isCleared(ENDING_FLAGS.at(-1)!);
       case 'voices':
         return revision.pictures.every((row, i) =>
-          row.every((name, j) => !name || config.pictureSeen(i * 10 + j) !== 0),
+          row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
         );
       case 'comics':
-        return ENDINGS.every((flag) => config.isCleared(flag));
+        return ENDING_FLAGS.every((flag) => config.isCleared(flag));
       default:
         return true;
     }

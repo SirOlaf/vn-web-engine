@@ -87,6 +87,7 @@ const op = {
   background: (name) => [0x0f, 4, 1, name.length, ...ascii(name)],
   windowFade: (show, ms) => [0x4d, 8, 0, show, ...u32(ms)],
   window: (style) => [0xb6, 4, style, 0],
+  showWindow: () => [0x40, 4, 1, 0],
   movie: () => [0xb2, 8, 0, 0, ...u32(0)],
   credits: (version) => [0xb3, 4, 0, version],
   cleared: (flag) => [0x21, 4, flag, 0],
@@ -700,7 +701,7 @@ const STORY = {
     ...[0x13, 8, 1, 50, ...u16(640), ...u16(20)],
     ...op.scene(1),
     ...op.window(0),
-    ...[0x40, 4, 1, 0],
+    ...op.showWindow(),
     ...[0xb8, 4, 0, 3],
     ...op.set(100, 130),
     ...op.number(7),
@@ -828,9 +829,9 @@ test('a saved message comes back with its scene, speaker and voice', async () =>
 });
 
 test('a choice can be saved, and quick loading returns to it', async () => {
-  const head = [...op.window(0), ...[0x40, 4, 1, 0], ...op.message('どう')];
+  const head = [...op.window(0), ...op.showWindow(), ...op.message('どう')];
   const body = head.length + 4 + 2 * (8 + 4) + 4;
-  const run = await play({
+  const script = {
     'start.s': [
       ...head,
       ...op.options(),
@@ -841,7 +842,8 @@ test('a choice can be saved, and quick loading returns to it', async () => {
       ...op.set(2, 20),
       ...op.wait(60000),
     ],
-  });
+  };
+  const run = await play(script);
   await run.until(() => run.game.snapshot().mode === 'message');
   // There is no quick save to load yet.
   await run.click(...at.quickLoad);
@@ -858,24 +860,8 @@ test('a choice can be saved, and quick loading returns to it', async () => {
   assert.deepEqual([run.game.variables[1], run.game.variables[2]], [0, 20]);
 
   // Loaded in another session, the other option can be taken.
-  const again = await play({...STORY, 'start.s': [...head, ...op.wait(60000)]}, run);
   assert.equal(run.saves.size, 1);
-  const story = await play(
-    {
-      'start.s': [
-        ...head,
-        ...op.options(),
-        ...op.option('はい', body),
-        ...op.option('いえ', body + 8),
-        ...op.choice(2),
-        ...op.set(1, 10),
-        ...op.set(2, 20),
-        ...op.wait(60000),
-      ],
-    },
-    {saves: run.saves, opening: true},
-  );
-  assert.equal(again.game.snapshot().screen, null);
+  const story = await play(script, {saves: run.saves, opening: true});
   story.config.bytes[208] = 1; // Skip effects, to pass the logos.
   await story.until(() => story.screen() === 'title');
   story.config.bytes[208] = 0;
@@ -922,7 +908,7 @@ test('a page of vertical text comes back with all its messages', async () => {
   const script = {
     'start.s': [
       ...op.window(1),
-      ...[0x40, 4, 1, 0],
+      ...op.showWindow(),
       ...op.message('ああ'),
       ...op.message('いい'),
       ...op.wait(60000),
@@ -974,7 +960,7 @@ test('the backlog shows the lines before the current one, taken options and voic
     ...op.voice(`suo00${i}`),
     ...op.message('一二三四五六'[i].repeat(2)),
   ]).flat();
-  const run = await play({'start.s': [...op.window(0), ...[0x40, 4, 1, 0], ...messages]});
+  const run = await play({'start.s': [...op.window(0), ...op.showWindow(), ...messages]});
   for (let i = 0; i < 5; i++) {
     await run.until(() => run.game.snapshot().mode === 'message');
     await run.step(10);

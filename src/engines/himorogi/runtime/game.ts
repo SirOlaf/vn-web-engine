@@ -1,7 +1,7 @@
 import {ByteView} from '../../../core/binary.js';
 import {readScriptRecord, type ScriptRecord} from '../../../formats/himorogi/script.js';
 import {decodeCp932} from '../../../text/cp932.js';
-import type {HimorogiConfig} from '../config.js';
+import {pictureIndex, type HimorogiConfig} from '../config.js';
 import type {HimorogiRevision} from '../revision.js';
 import {
   decodeSave,
@@ -13,6 +13,7 @@ import {
   type SavedOption,
   type SaveDate,
   type SaveState,
+  type Snapshot,
 } from '../save-data.js';
 import {Backlog} from './backlog.js';
 import {ChoiceScreen} from './choice.js';
@@ -31,7 +32,13 @@ import {ExtrasScreen} from './screens/extras.js';
 import {GraphicsScreen} from './screens/graphics.js';
 import {MusicScreen} from './screens/music.js';
 import {QuickLoadPrompt} from './screens/quick-load.js';
-import type {Screen, ScreenAction, ScreenContext, ScreenName} from './screens/screen.js';
+import {
+  titleTrack,
+  type Screen,
+  type ScreenAction,
+  type ScreenContext,
+  type ScreenName,
+} from './screens/screen.js';
 import {SlotScreen} from './screens/slots.js';
 import {StartupScreen} from './screens/startup.js';
 import {TitleScreen} from './screens/title.js';
@@ -121,8 +128,6 @@ export class HimorogiGame {
   private choicePosition = 0;
   private readonly notice = new QuickSaveNotice();
   private quickSaved = false;
-  /** What the save screen writes: the scenario when it was opened. */
-  private saving: {state: SaveState; thumbnail: Uint8ClampedArray} | null = null;
   private pictures = new Map<string, number>();
 
   constructor(
@@ -135,7 +140,7 @@ export class HimorogiGame {
     this.context = this.screenContext();
     revision.pictures.forEach((row, i) =>
       row.forEach((name, j) => {
-        if (name) this.pictures.set(name.toLowerCase(), i * 10 + j);
+        if (name) this.pictures.set(name.toLowerCase(), pictureIndex(i, j));
       }),
     );
   }
@@ -167,6 +172,7 @@ export class HimorogiGame {
     this.window.reset();
     this.variables.fill(0);
     this.backlog.restore([]);
+    this.stopBgm();
     this.stopVoice();
     this.stopEffects();
     this.shake = null;
@@ -228,8 +234,7 @@ export class HimorogiGame {
     if (this.crossfade) {
       const {started, duration} = this.crossfade;
       const phase = Math.trunc(((this.now - started) * 256) / duration);
-      if (phase >= 256) this.crossfade = null;
-      else canvas.drawCaptured(Math.min(255, 256 - phase));
+      canvas.drawCaptured(Math.min(255, 256 - phase));
     }
   }
 
@@ -362,7 +367,7 @@ export class HimorogiGame {
         return;
       }
       case 'credits':
-        if (!mode.screen.update(input, this.now, config.isCleared(1), config.skipEffects)) return;
+        if (!mode.screen.update(input, this.now, config.routeCleared, config.skipEffects)) return;
         this.stopBgm();
         this.mode = SCRIPT;
         return;
@@ -531,10 +536,7 @@ export class HimorogiGame {
         }
         return this.crossfade !== null;
       },
-      saves: {
-        read: (slot) => host.readSave(saveFileName(slot)),
-        write: async (slot) => void (await this.writeSave(slot)),
-      },
+      save: async (slot, snapshot) => void (await this.writeSave(slot, snapshot)),
     };
   }
 
@@ -548,29 +550,23 @@ export class HimorogiGame {
         return this.openScreen(action.screen);
       case 'close':
         this.screens.pop();
-        this.saving = null;
         return this.saveProgress();
       case 'title':
         this.saveProgress();
         return this.showTitle(action.opening, action.duration);
       case 'new-game':
         this.screens.length = 0;
-        this.stopBgm();
         return this.defer(this.startScenario());
       case 'restore':
         return this.defer(this.restore(action.state, action.crossfade));
       case 'quit':
-        this.saveProgress();
-        this.screens.length = 0;
-        this.mode = IDLE;
-        this.stopSounds();
+        this.dispose();
         this.host.quit();
     }
   }
 
   private openScreen(name: ScreenName): void {
     this.input.clear();
-    if (name === 'save') this.saving = this.captureSave();
     this.defer(
       this.loadScreen(name).then((screen) => {
         this.screens.at(-1)?.cover?.();
@@ -583,8 +579,9 @@ export class HimorogiGame {
     const overTitle = this.screens.length > 0;
     switch (name) {
       case 'save':
+        return SlotScreen.load(context, this.captureSave(), overTitle);
       case 'load':
-        return SlotScreen.load(context, name === 'save', overTitle);
+        return SlotScreen.load(context, null, overTitle);
       case 'configuration':
         return ConfigurationScreen.load(context, overTitle);
       case 'backlog':
@@ -614,15 +611,14 @@ export class HimorogiGame {
         this.screens.splice(0, this.screens.length, title);
         if (!opening) return;
         this.reset();
-        const {cleared, first} = this.revision.titleMusic;
-        this.playBgm(this.config.isCleared(1) ? cleared : first);
+        this.playBgm(titleTrack(this.context));
       }),
     );
   }
 
   // Saves.
 
-  private captureSave(): {state: SaveState; thumbnail: Uint8ClampedArray} {
+  private captureSave(): Snapshot {
     const {scene, window, mode} = this;
     const choosing = mode.kind === 'choice';
     return {
@@ -647,7 +643,6 @@ export class HimorogiGame {
         chapter: this.chapter,
         choice: this.choice,
         options: [...this.options],
-        date: this.saveDate(),
       },
     };
   }
@@ -663,7 +658,7 @@ export class HimorogiGame {
     };
   }
   /** Returns false when the save could not be stored, which the player is told. */
-  private async writeSave(slot: number, {state, thumbnail} = this.saving!): Promise<boolean> {
+  private async writeSave(slot: number, {state, thumbnail}: Snapshot): Promise<boolean> {
     const bytes = encodeSave({...state, date: this.saveDate()}, thumbnail);
     try {
       await this.host.writeSave(saveFileName(slot), bytes);
@@ -709,7 +704,6 @@ export class HimorogiGame {
       this.beginCrossfade(crossfade);
       this.screens.length = 0;
     } else this.screens.splice(0, this.screens.length - 1);
-    this.stopBgm();
     this.reset();
     show();
     this.window.shown = state.windowShown;
@@ -1068,7 +1062,7 @@ export class HimorogiGame {
     this.saveProgress();
     this.stopSounds();
     this.mode = IDLE;
-    if (!this.config.isCleared(1)) return this.showTitle(true, 3000);
+    if (!this.config.routeCleared) return this.showTitle(true, 3000);
     // A cleared route shows the logos again, over the last scene.
     this.defer(
       StartupScreen.load(this.context).then((startup) => {

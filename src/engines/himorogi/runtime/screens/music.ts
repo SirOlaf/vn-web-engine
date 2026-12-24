@@ -3,7 +3,8 @@ import {GalleryScreen} from './gallery.js';
 import {
   blit,
   hoveredArea,
-  screenPicture,
+  screenPictures,
+  titleTrack,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -33,22 +34,15 @@ export class MusicScreen extends GalleryScreen {
   private constructor(context: ScreenContext, base: HimorogiImage, parts: HimorogiImage) {
     super(context, base, parts, {title: [0, 300], close: [120, 300]});
     // The title's music is still playing.
-    this.track = this.tracks.indexOf(this.titleTrack);
+    this.track = this.tracks.indexOf(titleTrack(context));
   }
   static async load(context: ScreenContext): Promise<MusicScreen> {
-    const [base, parts] = await Promise.all([
-      screenPicture(context.host, 'view_music.png'),
-      screenPicture(context.host, 'view_music_p.png'),
-    ]);
+    const [base, parts] = await screenPictures(context.host, 'view_music.png', 'view_music_p.png');
     return new MusicScreen(context, base, parts);
   }
 
   private get tracks(): readonly string[] {
     return this.context.revision.tracks;
-  }
-  private get titleTrack(): string {
-    const {config, revision} = this.context;
-    return config.isCleared(1) ? revision.titleMusic.cleared : revision.titleMusic.first;
   }
 
   protected interact(): ScreenAction | null {
@@ -75,8 +69,9 @@ export class MusicScreen extends GalleryScreen {
     this.context.music.play(this.playing ? this.tracks[this.track]! : null);
   }
   protected override beforeLeaving(): void {
-    if (this.playing && this.tracks[this.track] === this.titleTrack) return;
-    this.context.music.play(this.titleTrack);
+    const title = titleTrack(this.context);
+    if (this.playing && this.tracks[this.track] === title) return;
+    this.context.music.play(title);
   }
 
   protected drawContents(): void {

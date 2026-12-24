@@ -1,20 +1,14 @@
 import type {SaveState} from '../../save-data.js';
 import type {HimorogiImage} from '../host.js';
+import {ANSWERS, drawAnswer, drawQuestion} from './confirm.js';
 import {
-  blit,
   flash,
   hoveredArea,
   Stage,
-  type Rect,
   type Screen,
   type ScreenAction,
   type ScreenContext,
 } from './screen.js';
-
-const ANSWERS: readonly Rect[] = [
-  [527, 379, 598, 413],
-  [682, 379, 753, 413],
-];
 
 /** Asks before the quick save is loaded (0x1002AEA0). */
 export class QuickLoadPrompt implements Screen {
@@ -59,12 +53,9 @@ export class QuickLoadPrompt implements Screen {
   draw(): void {
     const {context, parts, phase, stage} = this;
     const alpha = phase === 'open' ? stage.alpha : phase === 'close' ? 255 - stage.alpha : 255;
-    context.host.canvas.draw(parts, 0, 0, 1280, 720, 321, 101, 62, 62, alpha);
-    blit(context, parts, [380, 260], 520, 208, 0, 170, alpha);
+    drawQuestion(context, parts, [321, 101], 170, alpha);
     if (this.hovered < 0 || phase === 'close') return;
-    const [x, y] = ANSWERS[this.hovered]!;
-    const pressed = phase === 'chosen';
-    const opacity = pressed ? flash(stage.progress) : alpha;
-    blit(context, parts, [x - 7, y - 7], 85, 48, pressed ? 325 : 240, 48 * this.hovered, opacity);
+    if (phase === 'chosen') drawAnswer(context, parts, this.hovered, 325, 0, flash(stage.progress));
+    else drawAnswer(context, parts, this.hovered, 240, 0, alpha);
   }
 }

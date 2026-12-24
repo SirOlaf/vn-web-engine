@@ -1,12 +1,12 @@
 import type {BacklogLine} from '../../save-data.js';
 import {isOptionLine, type Backlog} from '../backlog.js';
 import type {HimorogiImage, HimorogiTextLayer} from '../host.js';
-import {layoutLine, MessageLayout, RUBY_SIZE} from '../text-layout.js';
+import {layoutLine, MessageLayout, optionStart, RUBY_SIZE} from '../text-layout.js';
 import {
   blit,
   hoveredArea,
   PageScreen,
-  screenPicture,
+  screenPictures,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -62,10 +62,7 @@ export class BacklogScreen extends PageScreen {
     backlog: Backlog,
     playVoice: (line: BacklogLine) => void,
   ): Promise<BacklogScreen> {
-    const [base, parts] = await Promise.all([
-      screenPicture(context.host, 'backlog_base.png'),
-      screenPicture(context.host, 'backlog_p.png'),
-    ]);
+    const [base, parts] = await screenPictures(context.host, 'backlog_base.png', 'backlog_p.png');
     return new BacklogScreen(context, base, parts, backlog, playVoice);
   }
 
@@ -80,9 +77,8 @@ export class BacklogScreen extends PageScreen {
       const line = this.lines[this.top + row];
       if (!line) return;
       if (isOptionLine(line)) {
-        const {length} = line.text;
-        const x = (length % 4 ? 338 : 350) - 24 * Math.trunc(length / 4);
-        for (const glyph of layoutLine(line.text, x, 64)) layer.add(glyph, OPTION_COLOR);
+        for (const glyph of layoutLine(line.text, optionStart(line.text, 350), 64))
+          layer.add(glyph, OPTION_COLOR);
         return;
       }
       for (const glyph of layoutLine(line.name, 16, 8)) layer.add(glyph, 0);

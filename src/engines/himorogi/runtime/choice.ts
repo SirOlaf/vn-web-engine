@@ -1,6 +1,6 @@
 import type {HimorogiHost, HimorogiImage} from './host.js';
 import type {HimorogiInput} from './input.js';
-import {layoutLine} from './text-layout.js';
+import {layoutLine, optionStart} from './text-layout.js';
 import {radians} from './tween.js';
 
 /** Areas of the options: left, top, right, bottom (0x10022940). */
@@ -49,9 +49,8 @@ export class ChoiceScreen {
   ) {
     this.texts = options.map(({text}, i) => {
       const layer = host.createTextLayer(908, 26);
-      const quarter = Math.trunc(text.length / 4);
-      const x = (text.length % 4 ? 442 : 454) - 24 * quarter;
-      for (const glyph of layoutLine(text, x, 0)) layer.add(glyph, taken[i] ? TAKEN : 0);
+      for (const glyph of layoutLine(text, optionStart(text, 454), 0))
+        layer.add(glyph, taken[i] ? TAKEN : 0);
       return layer;
     });
   }

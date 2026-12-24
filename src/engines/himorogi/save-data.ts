@@ -1,9 +1,9 @@
 import {ByteView, byteDataView} from '../../core/binary.js';
+import {BMP_HEADER_SIZE, encodeBmp32} from '../../formats/bmp.js';
 import {decodeCp932, encodeCp932} from '../../text/cp932.js';
 
-/** Slots of `savedataNN.dat`; slot 0 is the quick save. */
-export const SAVE_SLOTS = 100;
 export const SLOTS_PER_PAGE = 10;
+/** The slot of `savedataNN.dat` that holds the quick save. */
 export const QUICK_SLOT = 0;
 export const THUMBNAIL_WIDTH = 142,
   THUMBNAIL_HEIGHT = 80;
@@ -11,6 +11,10 @@ export const THUMBNAIL_WIDTH = 142,
 /** Name of a slot in the save storage. */
 export function saveFileName(slot: number): string {
   return `SAVEDATA${`${slot}`.padStart(2, '0')}.DAT`;
+}
+/** Whether a file has the name of a slot. The original writes it in lower case. */
+export function isSaveFileName(name: string): boolean {
+  return /^savedata\d\d\.dat$/i.test(name);
 }
 
 /** A line of the backlog, in the bytes of the script. */
@@ -79,6 +83,13 @@ export interface SaveState {
   readonly date: SaveDate;
 }
 
+/** The scenario when it was captured. It gets its date when it is written. */
+export interface Snapshot {
+  readonly state: Omit<SaveState, 'date'>;
+  /** RGBA pixels from the top row, `THUMBNAIL_WIDTH` by `THUMBNAIL_HEIGHT`. */
+  readonly thumbnail: Uint8ClampedArray;
+}
+
 /**
  * Block that follows the thumbnail in Printemps (0x100176E0). Fields without a name here belong
  * to opcodes no script of the volume uses and stay zero, as the engine leaves them.
@@ -121,36 +132,13 @@ const NAME = 256,
   BACKLOG = 256,
   MODE_MESSAGE = 3,
   MODE_CHOICE = 7;
-const BMP_HEADER = 54;
-
-/** Top-down RGBA pixels as the 32-bit bottom-up bitmap the engine writes. */
-function writeThumbnail(bytes: Uint8Array, rgba: Uint8ClampedArray): void {
-  const view = byteDataView(bytes);
-  view.setUint16(0, 0x4d42, true);
-  view.setUint32(2, BMP_HEADER + rgba.length, true);
-  view.setUint32(10, BMP_HEADER, true);
-  view.setUint32(14, 40, true);
-  view.setInt32(18, THUMBNAIL_WIDTH, true);
-  view.setInt32(22, THUMBNAIL_HEIGHT, true);
-  view.setUint16(26, 1, true);
-  view.setUint16(28, 32, true);
-  const stride = THUMBNAIL_WIDTH * 4;
-  for (let i = 0; i < rgba.length; i += 4) {
-    const row = THUMBNAIL_HEIGHT - 1 - Math.floor(i / stride);
-    const o = BMP_HEADER + row * stride + (i % stride);
-    bytes[o] = rgba[i + 2]!;
-    bytes[o + 1] = rgba[i + 1]!;
-    bytes[o + 2] = rgba[i]!;
-    bytes[o + 3] = 255;
-  }
-}
 
 /** Writes a native save. `thumbnail` holds 142x80 pixels, top row first. */
 export function encodeSave(state: SaveState, thumbnail: Uint8ClampedArray): Uint8Array {
-  const start = BMP_HEADER + THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4;
-  const bytes = new Uint8Array(start + BLOCK);
-  writeThumbnail(bytes, thumbnail);
-  const block = bytes.subarray(start);
+  const bitmap = encodeBmp32(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, thumbnail);
+  const bytes = new Uint8Array(bitmap.length + BLOCK);
+  bytes.set(bitmap);
+  const block = bytes.subarray(bitmap.length);
   const view = byteDataView(block);
   /** Strings keep a final zero. */
   const text = (offset: number, value: Uint8Array | string, size = NAME): void =>
@@ -210,9 +198,9 @@ export function encodeSave(state: SaveState, thumbnail: Uint8ClampedArray): Uint
 
 /** The thumbnail of a save and its block, or null when the file is not a save of this volume. */
 function split(bytes: Uint8Array): {thumbnail: Uint8Array; block: Uint8Array} | null {
-  if (bytes.length <= BMP_HEADER || bytes[0] !== 0x42 || bytes[1] !== 0x4d) return null;
+  if (bytes.length <= BMP_HEADER_SIZE || bytes[0] !== 0x42 || bytes[1] !== 0x4d) return null;
   const start = new ByteView(bytes, {littleEndian: true}).u32(2);
-  if (start < BMP_HEADER || bytes.length !== start + BLOCK) return null;
+  if (start < BMP_HEADER_SIZE || bytes.length !== start + BLOCK) return null;
   return {thumbnail: bytes.subarray(0, start), block: bytes.subarray(start)};
 }
 

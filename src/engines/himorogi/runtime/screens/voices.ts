@@ -3,7 +3,7 @@ import {GalleryScreen} from './gallery.js';
 import {
   blit,
   hoveredArea,
-  screenPicture,
+  screenPictures,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -26,10 +26,7 @@ export class VoicesScreen extends GalleryScreen {
     super(context, base, parts, {title: [0, 280], close: [120, 280]}, false);
   }
   static async load(context: ScreenContext): Promise<VoicesScreen> {
-    const [base, parts] = await Promise.all([
-      screenPicture(context.host, 'view_voice.png'),
-      screenPicture(context.host, 'view_voice_p.png'),
-    ]);
+    const [base, parts] = await screenPictures(context.host, 'view_voice.png', 'view_voice_p.png');
     return new VoicesScreen(context, base, parts);
   }
 

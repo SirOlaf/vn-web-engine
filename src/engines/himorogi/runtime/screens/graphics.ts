@@ -1,18 +1,17 @@
-import type {HimorogiImage} from '../host.js';
+import {PICTURE_VARIANTS, pictureIndex} from '../../config.js';
+import {requirePicture, type HimorogiImage} from '../host.js';
 import {GalleryScreen} from './gallery.js';
 import {
   blit,
   hoveredArea,
-  screenPicture,
+  screenPictures,
   Stage,
   type Rect,
   type ScreenAction,
   type ScreenContext,
 } from './screen.js';
 
-const PER_PAGE = 10,
-  /** Variants of a picture. */
-  VARIANTS = 10;
+const PER_PAGE = 10;
 const PICTURE_AREAS = Array.from({length: PER_PAGE}, (_, i): Rect => {
   const x = 231 * (i % 5) + 78,
     y = 180 * Math.floor(i / 5) + 158;
@@ -38,8 +37,8 @@ interface View {
   readonly variant: number;
   readonly image: HimorogiImage;
   scroll: number;
-  /** Until when a turn of the wheel keeps the picture moving. */
   direction: number;
+  /** Until when a turn of the wheel keeps the picture moving. */
   scrolling: number;
 }
 
@@ -50,6 +49,8 @@ export class GraphicsScreen extends GalleryScreen {
   private hovered = -1;
   private hoveredPage = -1;
   private view: View | null = null;
+  /** Pictures the player has seen a variant of, which does not change while the page is open. */
+  private readonly unlocked: readonly boolean[];
   /** The picture fades out after its last variant. */
   private hiding: Stage | null = null;
 
@@ -60,20 +61,20 @@ export class GraphicsScreen extends GalleryScreen {
     private thumbnails: Thumbnails,
   ) {
     super(context, base, parts, {title: [0, 162], close: [120, 162]});
+    const variants = Array.from({length: PICTURE_VARIANTS}, (_, variant) => variant);
+    this.unlocked = this.pictures.map((_, i) =>
+      variants.some((variant) => context.config.pictureSeen(pictureIndex(i, variant)) !== 0),
+    );
   }
 
   private static async loadThumbnails(context: ScreenContext, page: number): Promise<Thumbnails> {
     const name = `cg_thu_${`${page + 1}`.padStart(2, '0')}`;
-    const [grey, color] = await Promise.all([
-      screenPicture(context.host, `${name}m.png`),
-      screenPicture(context.host, `${name}c.png`),
-    ]);
+    const [grey, color] = await screenPictures(context.host, `${name}m.png`, `${name}c.png`);
     return {grey, color};
   }
   static async load(context: ScreenContext): Promise<GraphicsScreen> {
-    const [base, parts, thumbnails] = await Promise.all([
-      screenPicture(context.host, 'view_cg.png'),
-      screenPicture(context.host, 'cg_p.png'),
+    const [[base, parts], thumbnails] = await Promise.all([
+      screenPictures(context.host, 'view_cg.png', 'cg_p.png'),
       this.loadThumbnails(context, 0),
     ]);
     return new GraphicsScreen(context, base, parts, thumbnails);
@@ -84,12 +85,6 @@ export class GraphicsScreen extends GalleryScreen {
   }
   private get pages(): number {
     return Math.ceil(this.pictures.length / PER_PAGE);
-  }
-  private isUnlocked(index: number): boolean {
-    const {config} = this.context;
-    return Array.from({length: VARIANTS}).some(
-      (_, i) => config.pictureSeen(index * VARIANTS + i) !== 0,
-    );
   }
 
   protected interact(now: number): ScreenAction | null {
@@ -107,7 +102,7 @@ export class GraphicsScreen extends GalleryScreen {
     );
     if (this.updateExit() || !input.left) return null;
     input.clear();
-    if (this.hovered >= 0 && this.isUnlocked(first + this.hovered)) {
+    if (this.hovered >= 0 && this.unlocked[first + this.hovered]) {
       context.play('sys_ok');
       this.show(first + this.hovered, 0);
     } else if (this.hoveredPage >= 0) {
@@ -127,17 +122,17 @@ export class GraphicsScreen extends GalleryScreen {
   private show(index: number, from: number): void {
     const {context} = this;
     const {config, host} = context;
+    const seen = (variant: number): number => config.pictureSeen(pictureIndex(index, variant));
     let variant = from;
-    while (variant < VARIANTS && !config.pictureSeen(index * VARIANTS + variant)) variant++;
+    while (variant < PICTURE_VARIANTS && !seen(variant)) variant++;
     const name = this.pictures[index]![variant];
     if (!name) {
       this.hiding = new Stage(context, 500);
       return;
     }
-    const folder = config.pictureSeen(index * VARIANTS + variant) === 1 ? 'bgimage' : 'fgimage';
+    const folder = seen(variant) === 1 ? 'bgimage' : 'fgimage';
     context.wait(
-      host.loadImage(`${folder}/${name}`).then((image) => {
-        if (!image) throw new Error(`The picture ${folder}/${name} is missing.`);
+      requirePicture(host, `${folder}/${name}`).then((image) => {
         context.crossfade(500);
         this.view = {index, variant, image, scroll: 0, direction: 0, scrolling: 0};
       }),
@@ -179,7 +174,7 @@ export class GraphicsScreen extends GalleryScreen {
     PICTURE_AREAS.slice(0, this.pictures.length - first).forEach((area, i) => {
       const [x, y] = area;
       blit(context, parts, [x - 8, y - 8], 216, 136, 0, 0, alpha);
-      if (!this.isUnlocked(first + i)) return;
+      if (!this.unlocked[first + i]) return;
       const {color, grey} = this.thumbnails;
       const picture = i === this.hovered ? color : grey;
       blit(context, picture, area, 200, 120, 200 * (i % 5), 120 * Math.floor(i / 5), alpha);

@@ -137,12 +137,8 @@ function stopped(error?: unknown): void {
 }
 
 function storage(store: IndexedDbStore): HimorogiSaveStorage {
-  // A snapshot copies every save, so reads that come together share one.
-  let snapshot: Promise<Map<string, Uint8Array>> | null = null;
-  const records = (): Promise<Map<string, Uint8Array>> =>
-    (snapshot ??= store.snapshot().finally(() => (snapshot = null)));
   return {
-    read: async (name) => (await records()).get(name) ?? null,
+    read: async (name) => (await store.snapshot()).get(name) ?? null,
     write: (name, bytes) => store.update((records) => void records.set(name, bytes)),
   };
 }

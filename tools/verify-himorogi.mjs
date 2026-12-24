@@ -18,8 +18,11 @@ import {FRAME_RATE, HimorogiGame} from '../dist/engines/himorogi/runtime/game.js
 import {
   decodeSave,
   encodeSave,
+  isSaveFileName,
   QUICK_SLOT,
   saveFileName,
+  THUMBNAIL_HEIGHT,
+  THUMBNAIL_WIDTH,
 } from '../dist/engines/himorogi/save-data.js';
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
@@ -98,7 +101,7 @@ function createGame(saves, onScript = () => {}) {
       },
       display: {fullScreen: false, setFullScreen() {}, setStretch() {}},
       loadImage: async (path) => (has(path) ? pictureSize(path) : null),
-      decodeImage: async () => ({width: 142, height: 80}),
+      decodeImage: async () => ({width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT}),
       prefetchImage() {},
       readScript: async (name) => (onScript(name), files.read(`script/${name}`)),
       createTextLayer: (width, height) => ({width, height, clear() {}, add() {}}),
@@ -125,10 +128,11 @@ const QUICK_SAVE = [934, 709];
 const QUICK_FILE = saveFileName(QUICK_SLOT);
 
 let now = 0;
+const advance = (game) => game.frame((now += 1000 / FRAME_RATE));
 async function click(game, point) {
   game.input.move(...point);
   game.input.press('left');
-  game.frame((now += 1000 / FRAME_RATE));
+  advance(game);
   game.input.clear();
   while (game.snapshot().mode === 'loading') await settle();
 }
@@ -139,14 +143,14 @@ async function reload(saves) {
   await game.start();
   game.config.skipEffects = true;
   while (game.snapshot().screen !== 'title') {
-    game.frame((now += 1000 / FRAME_RATE));
+    advance(game);
     await settle();
   }
   // The title is passed over: its own screens load saves the same way.
   await game.restore(decodeSave(saves.get(QUICK_FILE)).state, 1);
-  game.frame((now += 1000 / FRAME_RATE));
+  advance(game);
   copy.clear();
-  game.frame((now += 1000 / FRAME_RATE));
+  advance(game);
   await click(game, QUICK_SAVE);
   game.dispose();
   return copy.get(QUICK_FILE);
@@ -154,7 +158,7 @@ async function reload(saves) {
 
 // Saves of the original: their fields survive being read and written again.
 for (const name of await readdir(join(root, 'save')).catch(() => [])) {
-  if (!/^savedata\d\d\.dat$/i.test(name)) continue;
+  if (!isSaveFileName(name)) continue;
   const bytes = new Uint8Array(await readFile(join(root, 'save', name)));
   const save = decodeSave(bytes);
   if (!save) {
@@ -162,7 +166,10 @@ for (const name of await readdir(join(root, 'save')).catch(() => [])) {
     console.log(`${name}: not a save of this volume`);
     continue;
   }
-  const written = encodeSave(save.state, new Uint8ClampedArray(142 * 80 * 4));
+  const written = encodeSave(
+    save.state,
+    new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4),
+  );
   const reloaded = await reload(new Map([[QUICK_FILE, bytes]]));
   const same = Buffer.compare(withoutDate(reloaded), withoutDate(written)) === 0;
   if (!same) failures++;
@@ -171,7 +178,7 @@ for (const name of await readdir(join(root, 'save')).catch(() => [])) {
   );
 }
 function withoutDate(save) {
-  const block = Buffer.from(save.subarray(45494));
+  const block = Buffer.from(save.subarray(decodeSave(save).thumbnail.length));
   block.fill(0, 0x32924);
   return block;
 }
@@ -200,7 +207,7 @@ while (!ended() && visited.length < 500) {
   last = message;
   if ((due && mode === 'message') || newChoice) {
     due = false;
-    while (mode === 'choice' && !game.mode.screen.ready) game.frame((now += 1000 / FRAME_RATE));
+    while (mode === 'choice' && !game.mode.screen.ready) advance(game);
     game.interfaceShown = true;
     await click(game, QUICK_SAVE);
     const saved = saves.get(QUICK_FILE);
@@ -223,7 +230,7 @@ while (!ended() && visited.length < 500) {
     if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
   } else game.input.move(0, 0);
   if (mode !== 'script' && mode !== 'loading' && frames % 2) game.input.press('left');
-  game.frame((now += 1000 / FRAME_RATE));
+  advance(game);
   game.input.release();
   frames++;
   if (mode === 'loading') await settle();

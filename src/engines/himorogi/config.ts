@@ -1,4 +1,5 @@
 import {byteDataView} from '../../core/binary.js';
+import {SLOTS_PER_PAGE} from './save-data.js';
 
 /** Name of the configuration in the save storage; it also holds the player's progress. */
 export const CONFIG_FILE = 'CONFIG.DAT';
@@ -15,8 +16,14 @@ const CLEAR_FLAGS = 331,
   LAST_SAVE = 68260,
   FLAGS = 68264;
 /** Volumes stored for characters, and those the player can change. */
-const CHARACTER_VOLUMES = 44,
-  SHOWN_CHARACTERS = 10;
+const CHARACTER_VOLUMES = 44;
+export const SHOWN_CHARACTERS = 10;
+
+/** Variants the gallery can hold of each picture. */
+export const PICTURE_VARIANTS = 10;
+/** Where a variant of a gallery picture is recorded as seen. */
+export const pictureIndex = (picture: number, variant: number): number =>
+  picture * PICTURE_VARIANTS + variant;
 
 /** The native configuration block, kept in its file layout (0x1006FD58). */
 export class HimorogiConfig {
@@ -172,7 +179,7 @@ export class HimorogiConfig {
     return this.u32(LAST_SAVE) - 1;
   }
   rememberSave(slot: number): void {
-    this.write(SAVE_PAGE, Math.trunc(slot / 10));
+    this.write(SAVE_PAGE, Math.trunc(slot / SLOTS_PER_PAGE));
     this.write(LAST_SAVE, slot + 1);
   }
 
@@ -184,6 +191,10 @@ export class HimorogiConfig {
   }
   isCleared(flag: number): boolean {
     return this.bytes[CLEAR_FLAGS + flag] === 1;
+  }
+  /** A route has been cleared, which changes the logos, the title and the credits. */
+  get routeCleared(): boolean {
+    return this.isCleared(1);
   }
   setCleared(flag: number): void {
     this.record(CLEAR_FLAGS + flag, 1);

@@ -5,7 +5,7 @@ import {
   blitWhole,
   flash,
   hoveredArea,
-  screenPicture,
+  screenPictures,
   Stage,
   type Rect,
   type Screen,
@@ -54,8 +54,7 @@ type Phase =
   | 'blink'
   | 'rest'
   | 'hide'
-  | 'black'
-  | 'covered';
+  | 'black';
 
 /** The title and its menu (0x1002BC80). */
 export class TitleScreen implements Screen {
@@ -84,14 +83,15 @@ export class TitleScreen implements Screen {
 
   static async load(context: ScreenContext, opening: boolean): Promise<TitleScreen> {
     const {config, host} = context;
-    const cleared = config.isCleared(1);
+    const cleared = config.routeCleared;
     const logo = cleared ? CLEARED_LOGO : LOGO;
-    const [base, sheet, parts, ...pictures] = await Promise.all([
-      screenPicture(host, cleared ? 'title_base2.png' : 'title_base.png'),
-      screenPicture(host, 'title_sheet.png'),
-      screenPicture(host, 'title_parts.png'),
-      ...logo.map(({name}) => screenPicture(host, name)),
-    ]);
+    const [base, sheet, parts, ...pictures] = await screenPictures(
+      host,
+      cleared ? 'title_base2.png' : 'title_base.png',
+      'title_sheet.png',
+      'title_parts.png',
+      ...logo.map(({name}) => name),
+    );
     return new TitleScreen(context, base, logo, pictures, sheet, parts, cleared, opening);
   }
 
@@ -128,8 +128,6 @@ export class TitleScreen implements Screen {
       case 'black':
         if (!stage.update(now)) return null;
         return {kind: this.hovered === START ? 'new-game' : 'quit'};
-      case 'covered':
-        return null;
     }
   }
 
@@ -170,17 +168,13 @@ export class TitleScreen implements Screen {
     return null;
   }
 
-  cover(): void {
-    this.phase = 'covered';
-  }
-
   draw(): void {
     const {context, phase} = this;
     blitWhole(context, this.base, 0, 0);
     this.logo.forEach(({x, y}, i) =>
       blitWhole(context, this.pictures[i]!, x, y, this.logoAlphas[i]),
     );
-    if (this.menuShown && !['logo', 'black', 'covered'].includes(phase)) {
+    if (this.menuShown && phase !== 'logo' && phase !== 'black') {
       // While the crossfade before the opening runs, the sheet is still outside.
       if (phase !== 'crossfade' || !this.opening) this.drawMenu();
     }

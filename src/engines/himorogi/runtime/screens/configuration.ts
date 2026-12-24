@@ -1,14 +1,11 @@
-import type {HimorogiConfig} from '../../config.js';
+import {SHOWN_CHARACTERS} from '../../config.js';
 import type {HimorogiImage} from '../host.js';
 import type {HimorogiInput} from '../input.js';
 import {
   blit,
-  blitWhole,
-  flash,
   hoveredArea,
   PageScreen,
-  screenPicture,
-  Stage,
+  screenPictures,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -39,6 +36,7 @@ const SWITCHES: readonly {readonly key: Switch; readonly boxes: readonly [Rect, 
   {key: 'movePointer', boxes: [box(758, 562), box(863, 562)]},
   {key: 'skipMovies', boxes: [box(758, 601), box(863, 601)]},
 ];
+const BOXES = SWITCHES.flatMap(({boxes}) => boxes);
 const LEVELS: readonly {readonly key: Level; readonly area: Rect}[] = [
   {key: 'bgmVolume', area: bar(576, 112)},
   {key: 'effectVolume', area: bar(852, 112)},
@@ -59,11 +57,10 @@ const VOICES_BUTTON: Button = {area: [816, 261, 972, 281], source: [0, 60]},
 const BUTTONS = [VOICES_BUTTON, DEFAULTS_BUTTON, CLOSE_BUTTON];
 const VOICE_BUTTONS = [DEFAULTS_BUTTON, CLOSE_BUTTON];
 
-const CHARACTERS = 10;
-const VOICE_BARS = Array.from({length: CHARACTERS}, (_, i) =>
+const VOICE_BARS = Array.from({length: SHOWN_CHARACTERS}, (_, i) =>
   bar(339 * Math.floor(i / 5) + 477, 99 * (i % 5) + 161),
 );
-const SAMPLE_AREAS = Array.from({length: CHARACTERS}, (_, i): Rect => {
+const SAMPLE_AREAS = Array.from({length: SHOWN_CHARACTERS}, (_, i): Rect => {
   const x = 339 * Math.floor(i / 5) + 437,
     y = 99 * (i % 5) + 90;
   return [x, y, x + 30, y + 29];
@@ -88,7 +85,6 @@ export class ConfigurationScreen extends PageScreen {
   private hoveredBox = -1;
   private hoveredLevel = -1;
   private hoveredButton = -1;
-  private readonly boxes: readonly Rect[] = SWITCHES.flatMap(({boxes}) => boxes);
   private voicePage: VoicePage | null = null;
 
   private constructor(
@@ -101,13 +97,13 @@ export class ConfigurationScreen extends PageScreen {
   }
 
   static async load(context: ScreenContext, overTitle: boolean): Promise<ConfigurationScreen> {
-    const picture = (name: string) => screenPicture(context.host, name);
-    const [base, parts, voices, hidden] = await Promise.all([
-      picture('config_base.png'),
-      picture('config_p.png'),
-      picture('voice_base.png'),
-      picture('erika.png'),
-    ]);
+    const [base, parts, voices, hidden] = await screenPictures(
+      context.host,
+      'config_base.png',
+      'config_p.png',
+      'voice_base.png',
+      'erika.png',
+    );
     return new ConfigurationScreen(context, base, {parts, voices, hidden}, overTitle);
   }
 
@@ -124,18 +120,12 @@ export class ConfigurationScreen extends PageScreen {
       return null;
     }
     if (context.voice.ended()) context.voice.stop();
-    this.hoveredBox = hoveredArea(input, this.boxes);
+    this.hoveredBox = hoveredArea(input, BOXES);
     // The box that is ticked already does nothing.
     const {key} = SWITCHES[this.hoveredBox >> 1] ?? {};
     if (key && this.isOn(key) === (this.hoveredBox % 2 === 1)) this.hoveredBox = -1;
-    this.hoveredButton = hoveredArea(
-      input,
-      BUTTONS.map(({area}) => area),
-    );
-    this.hoveredLevel = hoveredArea(
-      input,
-      LEVELS.map(({area}) => area),
-    );
+    this.hoveredButton = BUTTONS.findIndex(({area}) => input.inside(area));
+    this.hoveredLevel = LEVELS.findIndex(({area}) => input.inside(area));
     const level = LEVELS[this.hoveredLevel];
     if (level) {
       // A bar follows the pointer while the button is held.
@@ -186,13 +176,13 @@ export class ConfigurationScreen extends PageScreen {
     const {parts} = this.pictures;
     const {config} = context;
     if (!voicePage || voicePage.fading) {
-      const contents = Math.min(alpha, 255 - (voicePage?.alpha ?? 0));
+      const contents = Math.min(alpha, 255 - (voicePage?.opacity ?? 0));
       for (const {key, boxes} of SWITCHES)
         blit(context, parts, boxes[this.isOn(key) ? 1 : 0], 20, 20, 0, 40, contents);
       LEVELS.forEach(({key, area}, i) =>
         drawBar(context, parts, area, config[key], i === this.hoveredLevel, contents),
       );
-      if (this.hoveredBox >= 0) blit(context, parts, this.boxes[this.hoveredBox]!, 20, 20, 20, 40);
+      if (this.hoveredBox >= 0) blit(context, parts, BOXES[this.hoveredBox]!, 20, 20, 20, 40);
       const button = BUTTONS[this.hoveredButton];
       if (button) drawButton(context, parts, button, this.flashing ? this.flashAlpha : null);
     }
@@ -226,10 +216,8 @@ function drawButton(
 }
 
 /** The volumes of the characters (0x10007B70), above the settings. */
-class VoicePage {
-  private phase: 'open' | 'active' | 'flash' | 'close' = 'open';
-  private stage: Stage;
-  alpha = 0;
+class VoicePage extends PageScreen {
+  readonly name = 'character-volumes';
   private hoveredBar = -1;
   private hoveredSample = -1;
   private hoveredButton = -1;
@@ -237,57 +225,27 @@ class VoicePage {
   private sample = -1;
 
   constructor(
-    private readonly context: ScreenContext,
+    context: ScreenContext,
     private readonly pictures: Pictures,
   ) {
-    this.stage = new Stage(context, 1000);
+    super(context, pictures.voices, 1000, 1000);
   }
-  /** The settings below are visible. */
-  get fading(): boolean {
-    return this.phase === 'open' || this.phase === 'close';
+  get opacity(): number {
+    return this.alpha;
   }
 
   private volume(character: number): number {
     return this.context.config.voiceVolume(character);
   }
 
-  /** Returns true once the page has closed. */
-  update(now: number): boolean {
-    const {context, stage} = this;
-    switch (this.phase) {
-      case 'open': {
-        const done = stage.update(now);
-        this.alpha = stage.alpha;
-        if (done) this.phase = 'active';
-        return false;
-      }
-      case 'active':
-        this.interact(context.input, context.config);
-        return false;
-      case 'flash':
-        if (!stage.update(now)) return false;
-        context.voice.stop();
-        this.phase = 'close';
-        this.stage = new Stage(context, 1000);
-        return false;
-      case 'close': {
-        const done = stage.update(now);
-        this.alpha = 255 - stage.alpha;
-        return done;
-      }
-    }
-  }
-
-  private interact(input: HimorogiInput, config: HimorogiConfig): void {
+  protected interact(): ScreenAction | null {
     const {context} = this;
+    const {input, config} = context;
     if (this.sample >= 0 && context.voice.ended()) {
       context.voice.stop();
       this.sample = -1;
     }
-    this.hoveredButton = hoveredArea(
-      input,
-      VOICE_BUTTONS.map(({area}) => area),
-    );
+    this.hoveredButton = VOICE_BUTTONS.findIndex(({area}) => input.inside(area));
     this.hoveredBar = hoveredArea(input, VOICE_BARS);
     this.hoveredSample = hoveredArea(input, SAMPLE_AREAS);
     if (this.hoveredBar >= 0) {
@@ -305,10 +263,10 @@ class VoicePage {
       } else if (button === CLOSE_BUTTON) this.close('sys_ok');
       if (this.hoveredSample >= 0) this.playSample(this.hoveredSample);
     }
-    if (!input.right) return;
+    if (!input.right) return null;
     input.clear();
     this.hoveredButton = VOICE_BUTTONS.indexOf(CLOSE_BUTTON);
-    this.close('sys_cancel');
+    return this.close('sys_cancel');
   }
   private playSample(character: number): void {
     const {context} = this;
@@ -317,16 +275,19 @@ class VoicePage {
     const revealed = character === HIDDEN_CHARACTER && context.config.flag(0);
     context.voice.play(revealed ? hiddenSample : samples[character]!, this.volume(character));
   }
-  private close(sound: string): void {
+  private close(sound: string): null {
     this.context.play(sound);
-    this.phase = 'flash';
-    this.stage = new Stage(this.context, 500);
+    return this.leave('close');
+  }
+  /** A sample plays on until the button has lit up. */
+  protected override fadeAway(): void {
+    this.context.voice.stop();
+    super.fadeAway();
   }
 
-  draw(): void {
+  protected drawContents(): void {
     const {context, alpha, pictures} = this;
     const {parts} = pictures;
-    blitWhole(context, pictures.voices, 0, 0, alpha);
     VOICE_BARS.forEach((area, i) =>
       drawBar(
         context,
@@ -343,6 +304,6 @@ class VoicePage {
       blit(context, parts, SAMPLE_AREAS[this.hoveredSample]!, 30, 29, 130, 30, alpha);
     const button = VOICE_BUTTONS[this.hoveredButton];
     if (!button || this.fading) return;
-    drawButton(context, parts, button, this.phase === 'flash' ? flash(this.stage.progress) : null);
+    drawButton(context, parts, button, this.flashing ? this.flashAlpha : null);
   }
 }

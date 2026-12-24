@@ -1,9 +1,10 @@
 import type {HimorogiImage} from '../host.js';
+import {ANSWERS, drawAnswer} from './confirm.js';
 import {
   blit,
   blitWhole,
   hoveredArea,
-  screenPicture,
+  screenPictures,
   Stage,
   type Rect,
   type Screen,
@@ -24,10 +25,6 @@ const CHOICES: readonly Rect[] = [
 ];
 /** Size of the button pictures, which are 46 pixels apart. */
 const CHOICE_WIDTHS = [236, 236, 103] as const;
-const ANSWERS: readonly Rect[] = [
-  [527, 379, 598, 413],
-  [682, 379, 753, 413],
-];
 
 interface Pictures {
   readonly base: HimorogiImage;
@@ -67,14 +64,14 @@ export class ExitScreen implements Screen {
   }
 
   static async load(context: ScreenContext): Promise<ExitScreen> {
-    const picture = (name: string) => screenPicture(context.host, name);
-    const [base, menu, title, quit, parts] = await Promise.all([
-      picture('exit_base.png'),
-      picture('exit_01_base.png'),
-      picture('exit_03_base.png'),
-      picture('exit_02_base.png'),
-      picture('exit_p.png'),
-    ]);
+    const [base, menu, title, quit, parts] = await screenPictures(
+      context.host,
+      'exit_base.png',
+      'exit_01_base.png',
+      'exit_03_base.png',
+      'exit_02_base.png',
+      'exit_p.png',
+    );
     return new ExitScreen(context, {base, menu, title, quit, parts});
   }
 
@@ -150,12 +147,9 @@ export class ExitScreen implements Screen {
   private drawButton(asking: boolean, pressed: boolean, alpha: number): void {
     const {context, hovered, pictures} = this;
     const {parts} = pictures;
-    const [x, y] = (asking ? ANSWERS : CHOICES)[hovered]!;
-    const at = [x - 7, y - 7] as const;
-    if (asking) blit(context, parts, at, 85, 48, pressed ? 85 : 0, 138 + 48 * hovered, alpha);
-    else {
-      const width = CHOICE_WIDTHS[hovered]!;
-      blit(context, parts, at, width, 46, pressed ? width : 0, 46 * hovered, alpha);
-    }
+    if (asking) return drawAnswer(context, parts, hovered, pressed ? 85 : 0, 138, alpha);
+    const [x, y] = CHOICES[hovered]!;
+    const width = CHOICE_WIDTHS[hovered]!;
+    blit(context, parts, [x - 7, y - 7], width, 46, pressed ? width : 0, 46 * hovered, alpha);
   }
 }

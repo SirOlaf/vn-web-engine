@@ -4,6 +4,7 @@ import {
   blit,
   hoveredArea,
   screenPicture,
+  screenPictures,
   type Rect,
   type ScreenAction,
   type ScreenContext,
@@ -32,10 +33,11 @@ export class ComicsScreen extends GalleryScreen {
     super(context, base, parts, {title: [104, 160], close: [224, 160]});
   }
   static async load(context: ScreenContext): Promise<ComicsScreen> {
-    const [base, parts] = await Promise.all([
-      screenPicture(context.host, 'view_yonkoma.png'),
-      screenPicture(context.host, 'view_yonkoma_p.png'),
-    ]);
+    const [base, parts] = await screenPictures(
+      context.host,
+      'view_yonkoma.png',
+      'view_yonkoma_p.png',
+    );
     return new ComicsScreen(context, base, parts);
   }
 

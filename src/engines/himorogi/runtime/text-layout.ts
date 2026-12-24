@@ -137,6 +137,11 @@ export class MessageLayout {
   }
 }
 
+/** Where the engine starts an option so that it is centred at `middle`. */
+export function optionStart(text: Uint8Array, middle: number): number {
+  return middle - (text.length % 4 ? 12 : 0) - 24 * Math.trunc(text.length / 4);
+}
+
 /** A single line of full-width text, such as a name or a choice. */
 export function layoutLine(bytes: Uint8Array, x: number, y: number): PlacedGlyph[] {
   const placed: PlacedGlyph[] = [];

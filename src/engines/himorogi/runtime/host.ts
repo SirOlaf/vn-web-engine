@@ -92,3 +92,9 @@ export async function loadPicture(host: HimorogiHost, path: string): Promise<Him
   if (!image) host.diagnostic(`Missing picture ${path}`);
   return image;
 }
+/** Loads a picture the game cannot do without. */
+export async function requirePicture(host: HimorogiHost, path: string): Promise<HimorogiImage> {
+  const image = await host.loadImage(path);
+  if (!image) throw new Error(`The picture ${path} is missing.`);
+  return image;
+}

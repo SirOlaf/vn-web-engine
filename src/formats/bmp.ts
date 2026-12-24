@@ -1,4 +1,32 @@
-import {ByteView} from '../core/binary.js';
+import {ByteView, byteDataView} from '../core/binary.js';
+
+/** Size of the file header and the information header that `encodeBmp32` writes. */
+export const BMP_HEADER_SIZE = 54;
+
+/** Encodes top-down RGBA pixels as an opaque 32-bit bitmap with its bottom row first. */
+export function encodeBmp32(width: number, height: number, rgba: Uint8ClampedArray): Uint8Array {
+  const stride = width * 4;
+  const bytes = new Uint8Array(BMP_HEADER_SIZE + stride * height);
+  const view = byteDataView(bytes);
+  view.setUint16(0, 0x4d42, true);
+  view.setUint32(2, bytes.length, true);
+  view.setUint32(10, BMP_HEADER_SIZE, true);
+  view.setUint32(14, 40, true);
+  view.setInt32(18, width, true);
+  view.setInt32(22, height, true);
+  view.setUint16(26, 1, true);
+  view.setUint16(28, 32, true);
+  for (let row = 0, i = 0; row < height; row++) {
+    let o = BMP_HEADER_SIZE + (height - 1 - row) * stride;
+    for (let x = 0; x < width; x++, i += 4, o += 4) {
+      bytes[o] = rgba[i + 2]!;
+      bytes[o + 1] = rgba[i + 1]!;
+      bytes[o + 2] = rgba[i]!;
+      bytes[o + 3] = 255;
+    }
+  }
+  return bytes;
+}
 
 /**
  * A Windows device-independent bitmap header: BITMAPCOREHEADER (12 bytes) or

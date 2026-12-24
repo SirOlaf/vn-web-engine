@@ -32,7 +32,7 @@ export class StartupScreen implements Screen {
 
   static async load(context: ScreenContext): Promise<StartupScreen> {
     const {config, host, revision} = context;
-    const cleared = config.isCleared(1);
+    const cleared = config.routeCleared;
     const names = cleared ? revision.startup.cleared : revision.startup.first;
     const pictures = await Promise.all(names.map((name) => screenPicture(host, name)));
     return new StartupScreen(context, pictures, cleared);
