@@ -1,9 +1,10 @@
 import {ByteView} from '../../../core/binary.js';
-import type {SavedSprite, SaveState} from '../save-data.js';
-import {SpriteTween, type SpritePlacement} from './tween.js';
+import type {ChoiceState, SavedSprite, SpritePlacement} from '../save-data.js';
+import {SpriteTween} from './tween.js';
 import {loadPicture, type HimorogiCanvas, type HimorogiHost, type HimorogiImage} from './host.js';
 
 const SPRITES = 10;
+const NO_AREA: SpritePlacement = {x: 0, y: 0, width: 0, height: 0, alpha: 255};
 
 /** One of the ten sprite slots. */
 export class Sprite {
@@ -16,12 +17,31 @@ export class Sprite {
   image: HimorogiImage | null = null;
   visible = false;
   readonly tween = new SpriteTween();
-  /** Opcodes 72 and 73 described a movement for opcode 74. */
-  prepared = false;
-  private drawn: SpritePlacement = {x: 0, y: 0, width: 0, height: 0, alpha: 255};
+  private drawn = NO_AREA;
 
-  /** Places the image where opcode 13 put it (0x1001CD70). */
-  settle(): void {
+  /** @param independent Its movements outlast messages; see `HimorogiRevision`. */
+  constructor(private readonly independent: boolean) {}
+
+  private load(image: HimorogiImage | null): void {
+    this.image = image;
+    this.tween.picture = image ?? {width: 0, height: 0};
+  }
+  /** Loaded by opcode 9C, it appears with its movement. */
+  hold(image: HimorogiImage | null): void {
+    this.load(image);
+    this.visible = false;
+    this.drawn = NO_AREA;
+  }
+  /** Shows the image where opcode 13 put it. */
+  show(image: HimorogiImage | null): void {
+    this.load(image);
+    this.visible = image !== null;
+    this.tween.active = false;
+    this.settle();
+  }
+
+  /** 0x1001CD70. */
+  private settle(): void {
     if (!this.image) return;
     const {width, height} = this.image;
     const scale = this.scale === 0 ? 100 : this.scale;
@@ -35,44 +55,54 @@ export class Sprite {
     };
   }
 
-  /** What a save keeps. A movement is saved as finished, unless it repeats without end. */
+  /**
+   * What a save keeps: the movement where it is independent. Otherwise it is saved as finished,
+   * unless it repeats without end.
+   */
   save(): SavedSprite {
-    const {tween, image} = this;
-    const at = !tween.active ? this.drawn : tween.endless ? tween.current : tween.end();
+    const {tween, image, independent} = this;
+    const at =
+      independent || !tween.active ? this.drawn : tween.endless ? tween.current : tween.end();
     const {width, height} = image ?? {width: 0, height: 0};
-    const gone = tween.active && at.alpha === 0;
+    const gone = !independent && tween.active && at.alpha === 0;
     return {
       name: gone ? '' : this.name,
       x: this.x,
       y: this.y,
       scale: this.scale,
-      drawn: this.visible
-        ? {x: at.x, y: at.y, width: at.width, height: at.height}
-        : {x: 0, y: 0, width: 0, height: 0},
+      drawn: {x: at.x, y: at.y, width: at.width, height: at.height},
       picture: {width, height},
+      movement: independent ? tween.save() : null,
     };
   }
-  restore(saved: SavedSprite, image: HimorogiImage | null): void {
+  restore(saved: SavedSprite, image: HimorogiImage | null, now: number): void {
     this.name = saved.name;
     this.x = saved.x;
     this.y = saved.y;
     this.scale = saved.scale;
-    this.image = image;
+    this.load(image);
     this.visible = image !== null;
     this.drawn = {...saved.drawn, alpha: 255};
+    if (!saved.movement) return;
+    this.tween.restore(saved.movement);
+    if (saved.movement.active) this.tween.start(now);
   }
 
   reset(): void {
     this.clear();
     this.x = this.y = 0;
-    this.image = null;
-    this.visible = this.prepared = this.tween.active = this.tween.endless = false;
+    this.hold(null);
+    this.tween.clear();
   }
 
   startTween(now: number): void {
-    if (!this.prepared) return;
+    if (!this.tween.prepared) return;
     this.tween.start(now);
     this.visible = true;
+  }
+  /** Its movement has no end and goes on after fast-forwarding. */
+  get runsOn(): boolean {
+    return this.independent && this.tween.active && this.tween.endless;
   }
 
   updateTween(now: number, skip: boolean): void {
@@ -82,10 +112,43 @@ export class Sprite {
   /** 0x10020BC0: puts a moving sprite at the end of its movement. */
   finishTween(): void {
     if (!this.tween.active) return;
-    this.tween.active = false;
-    this.tween.endless = false;
-    this.prepared = false;
+    this.tween.stop();
     this.rest();
+  }
+  /**
+   * Opcode 75. Independent movements that have not started are given up, and sprites the last
+   * movement has not left visible are taken away (0x1001D950 of Été).
+   */
+  endTween(): void {
+    if (!this.independent) return this.finishTween();
+    if (this.tween.active) this.place();
+    this.finishTween();
+    this.tween.stop();
+    if (this.tween.goal.alpha === 0) this.takeAway();
+  }
+  /**
+   * Opcode 74 while fast-forwarding, when no movement is shown: the sprite is at its end when
+   * the scene appears again (0x1001D890 of Été).
+   */
+  passTween(now: number): void {
+    if (!this.independent) return this.startTween(now);
+    const {tween} = this;
+    if (!tween.prepared) return;
+    if (tween.endless) return this.startTween(now);
+    this.place();
+    tween.stop();
+    if (tween.goal.alpha === 0) this.takeAway();
+  }
+  /** The end of a movement takes the place of opcode 13. */
+  private place(): void {
+    const {x, y} = this.tween.goal;
+    this.x = x;
+    this.y = y;
+  }
+  private takeAway(): void {
+    this.name = '';
+    this.x = this.y = 0;
+    this.hold(null);
   }
 
   private rest(): void {
@@ -93,7 +156,7 @@ export class Sprite {
     this.drawn = {...end, alpha: 255};
     if (end.alpha === 0) {
       this.name = '';
-      this.image = null;
+      this.load(null);
     }
   }
 
@@ -129,11 +192,16 @@ export class Scene {
   /** Requested background colour of opcode 16, replacing a picture. */
   color: number | null = null;
   face = '';
-  readonly sprites = Array.from({length: SPRITES}, () => new Sprite());
+  readonly sprites: readonly Sprite[];
   private shown: {image: HimorogiImage | null; color: number | null} = {image: null, color: null};
   faceImage: HimorogiImage | null = null;
 
-  constructor(private readonly host: HimorogiHost) {}
+  constructor(
+    private readonly host: HimorogiHost,
+    independentMovements: boolean,
+  ) {
+    this.sprites = Array.from({length: SPRITES}, () => new Sprite(independentMovements));
+  }
 
   setBackground(name: string, color: number | null): void {
     this.background = name;
@@ -159,20 +227,20 @@ export class Scene {
   }
 
   /** Loads the pictures of a save. Nothing on screen changes until they are applied. */
-  async restore(state: SaveState, color: number | null): Promise<() => void> {
+  async restore(state: ChoiceState, color: number | null): Promise<(now: number) => void> {
     const [background, face, ...sprites] = await Promise.all([
       this.image('bgimage', state.background),
       this.image('fgimage', state.face),
       ...state.sprites.map(({name}) => this.image('fgimage', name)),
     ]);
-    return () => {
+    return (now) => {
       this.reset();
       this.background = state.background;
       this.color = color;
       this.shown = {image: background, color};
       this.face = state.face;
       this.faceImage = face;
-      state.sprites.forEach((saved, i) => this.sprites[i]!.restore(saved, sprites[i] ?? null));
+      state.sprites.forEach((saved, i) => this.sprites[i]!.restore(saved, sprites[i] ?? null, now));
     };
   }
 
@@ -187,12 +255,7 @@ export class Scene {
     return () => {
       if (changesBackground) this.shown = {image: background, color: this.color};
       this.faceImage = face;
-      this.sprites.forEach((sprite, i) => {
-        sprite.image = sprites[i] ?? null;
-        sprite.visible = sprite.image !== null;
-        sprite.tween.active = false;
-        sprite.settle();
-      });
+      this.sprites.forEach((sprite, i) => sprite.show(sprites[i] ?? null));
     };
   }
 
@@ -202,21 +265,5 @@ export class Scene {
     else if (image)
       canvas.draw(image, -shift, shift, image.width, image.height, 0, 0, image.width, image.height);
     for (const sprite of this.sprites) sprite.draw(canvas, shift);
-  }
-
-  /** Opcode 72, whose slot is byte 3. */
-  tweenStart(record: ByteView): void {
-    const sprite = this.sprites[record.u8(3)];
-    if (!sprite) return;
-    const {width, height} = sprite.image ?? {width: 0, height: 0};
-    sprite.tween.setStart(record, width, height);
-    sprite.prepared = true;
-  }
-  /** Opcode 73, whose slot is byte 2. */
-  tweenEnd(record: ByteView): void {
-    const sprite = this.sprites[record.u8(2)];
-    if (!sprite) return;
-    const {width, height} = sprite.image ?? {width: 0, height: 0};
-    sprite.tween.setEnd(record, width, height);
   }
 }

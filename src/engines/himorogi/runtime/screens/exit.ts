@@ -58,20 +58,22 @@ export class ExitScreen implements Screen {
   private constructor(
     private readonly context: ScreenContext,
     private readonly pictures: Pictures,
+    /** The first choice returns to the endings instead of the title. */
+    private readonly replaying: boolean,
   ) {
     this.stage = new Stage(context, FADE);
   }
 
-  static async load(context: ScreenContext): Promise<ExitScreen> {
+  static async load(context: ScreenContext, replaying: boolean): Promise<ExitScreen> {
     const [base, menu, title, quit, parts] = await screenPictures(
       context.host,
       'exit_base.png',
-      'exit_01_base.png',
-      'exit_03_base.png',
+      replaying ? 'exit_04_base.png' : 'exit_01_base.png',
+      replaying ? 'exit_05_base.png' : 'exit_03_base.png',
       'exit_02_base.png',
-      'exit_p.png',
+      replaying ? 'exit_p01.png' : 'exit_p.png',
     );
-    return new ExitScreen(context, {base, menu, title, quit, parts});
+    return new ExitScreen(context, {base, menu, title, quit, parts}, replaying);
   }
 
   private enter(phase: Phase, duration = FADE, hurry = true): null {
@@ -112,6 +114,7 @@ export class ExitScreen implements Screen {
       case 'cancel':
         return {kind: 'close'};
       case 'accepted':
+        if (this.replaying) return {kind: 'endings'};
         return {kind: 'title', opening: true, duration: 1000};
       default:
         return {kind: 'quit'};

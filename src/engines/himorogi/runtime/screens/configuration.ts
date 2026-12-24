@@ -5,6 +5,7 @@ import {
   blit,
   hoveredArea,
   PageScreen,
+  screenPicture,
   screenPictures,
   type Rect,
   type ScreenAction,
@@ -74,7 +75,7 @@ function pointed(input: HimorogiInput, [left]: Rect): number {
 interface Pictures {
   readonly parts: HimorogiImage;
   readonly voices: HimorogiImage;
-  readonly hidden: HimorogiImage;
+  readonly hidden: HimorogiImage | null;
 }
 
 /** The settings (0x10005AE0) and the page with the volume of every character. */
@@ -95,13 +96,11 @@ export class ConfigurationScreen extends PageScreen {
   }
 
   static async load(context: ScreenContext, overTitle: boolean): Promise<ConfigurationScreen> {
-    const [base, parts, voices, hidden] = await screenPictures(
-      context.host,
-      'config_base.png',
-      'config_p.png',
-      'voice_base.png',
-      'erika.png',
-    );
+    const {host, revision} = context;
+    const [[base, parts, voices], hidden] = await Promise.all([
+      screenPictures(host, 'config_base.png', 'config_p.png', 'voice_base.png'),
+      revision.hidden ? screenPicture(host, revision.hidden.picture) : null,
+    ]);
     return new ConfigurationScreen(context, base, {parts, voices, hidden}, overTitle);
   }
 
@@ -270,10 +269,12 @@ class VoicePage extends PageScreen {
   }
   private playSample(character: number): void {
     const {context} = this;
-    const {samples, hidden} = context.revision;
+    const {config, revision} = context;
+    const {samples, hidden} = revision;
     this.sample = character;
-    const revealed = character === hidden.character && context.config.flag(hidden.flag);
-    context.voice.play(revealed ? hidden.sample : samples[character]!, this.volume(character));
+    const revealed = character === hidden?.character && config.flag(hidden.flag);
+    const lines = (config.isCleared(1) && samples.cleared) || samples.first;
+    context.voice.play(revealed ? hidden.sample : lines[character]!, this.volume(character));
   }
   private close(sound: string): null {
     this.context.play(sound);
@@ -298,8 +299,11 @@ class VoicePage extends PageScreen {
         alpha,
       ),
     );
-    const name = context.config.flag(context.revision.hidden.flag) ? 34 : 0;
-    blit(context, pictures.hidden, [771, 418], 140, 34, 0, name, alpha);
+    const {hidden} = context.revision;
+    if (hidden && pictures.hidden) {
+      const name = context.config.flag(hidden.flag) ? 34 : 0;
+      blit(context, pictures.hidden, [771, 418], 140, 34, 0, name, alpha);
+    }
     if (this.hoveredSample >= 0)
       blit(context, parts, SAMPLE_AREAS[this.hoveredSample]!, 30, 29, 130, 30, alpha);
     const button = VOICE_BUTTONS[this.hoveredButton];

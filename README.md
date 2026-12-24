@@ -22,6 +22,7 @@ Zero setup. Visit the page and select your local game files, optionally install 
 | Fairytale Encore                      | codeX RScript | Complete      |
 | Albatross Koukairoku                  | codeX RScript | Complete      |
 | FLOWERS -Le volume sur printemps-     | Himorogi      | Complete      |
+| FLOWERS -Le volume sur été-           | Himorogi      | Complete      |
 
 The games share browser services for files, storage, audio, video, graphics, and input. Reusable interpreters live under `src/engines/`; installation identity and explicit game compatibility profiles are selected separately.
 See [BGI compatibility](docs/buriko-compatibility.md) for revision selection, optional metadata, native evidence, and current verification limits.

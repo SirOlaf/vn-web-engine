@@ -1,5 +1,5 @@
 import type {HimorogiImage} from '../host.js';
-import {GalleryScreen} from './gallery.js';
+import {exitButtons, GalleryScreen} from './gallery.js';
 import {
   blit,
   hoveredArea,
@@ -23,7 +23,7 @@ export class VoicesScreen extends GalleryScreen {
   private selected = -1;
 
   private constructor(context: ScreenContext, base: HimorogiImage, parts: HimorogiImage) {
-    super(context, base, parts, {title: [0, 280], close: [120, 280]}, false);
+    super(context, base, parts, exitButtons(280), false);
   }
   static async load(context: ScreenContext): Promise<VoicesScreen> {
     const [base, parts] = await screenPictures(context.host, 'view_voice.png', 'view_voice_p.png');

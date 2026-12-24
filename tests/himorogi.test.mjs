@@ -7,11 +7,15 @@ import {himorogiSelectedPath} from '../dist/engines/himorogi/installation-marker
 import {
   decodeSave,
   encodeSave,
+  ETE_SAVE,
   isSave,
+  PRINTEMPS_SAVE,
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
 } from '../dist/engines/himorogi/save-data.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {ETE} from '../dist/engines/himorogi/volumes/ete.js';
+import {PRINTEMPS} from '../dist/engines/himorogi/volumes/printemps.js';
 import {ScriptSound} from '../dist/engines/himorogi/runtime/sound.js';
 import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
 import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
@@ -218,8 +222,9 @@ test('sprite tweens ease position and fade linearly', () => {
     {littleEndian: true},
   );
   const tween = new SpriteTween();
-  tween.setStart(start, 40, 60);
-  tween.setEnd(end, 40, 60);
+  tween.picture = {width: 40, height: 60};
+  tween.setStart(start);
+  tween.setEnd(end);
   tween.start(0);
   assert.equal(tween.current.x, 80);
   assert.equal(tween.update(500, false), false);
@@ -240,27 +245,38 @@ test('the configuration keeps the native layout and defaults', () => {
   assert.equal(new HimorogiConfig(new Uint8Array(10)).textSpeed, 50);
 });
 
-const REVISION = {
-  id: 'test',
-  title: 'Test',
-  voices: ['suo'],
-  gauge: [32, 255],
-  movies: {1: 'video/op.mpg'},
+/** Names of files that every volume has under its own. */
+const NAMES = {
   pictures: [['bg.bmp']],
-  credits: {pages: 16, pagesPerBackground: 5, backgrounds: 3, music: 'eds'},
-  startup: {first: ['logo1.bmp', 'logo2.bmp'], cleared: ['logo3.bmp']},
-  titleMusic: {first: 'bgm14', cleared: 'bgm15'},
+  startup: {first: ['logo1.bmp', 'logo2.bmp'], cleared: ['logo3.bmp'], crossfade: 3000},
   tracks: ['bgm01', 'bgm14', 'bgm15'],
-  samples: Array.from({length: 10}, (_, i) => `sample${i}`),
-  hidden: {character: 8, flag: 0, sample: 'hidden'},
-  endings: [1, 2, 3, 4, 5, 6, 7],
   comments: Array.from({length: 8}, (_, i) => `comment${i}`),
+};
+const samples = (name) => Array.from({length: 10}, (_, i) => `${name}${i}`);
+const REVISION = {
+  ...PRINTEMPS,
+  ...NAMES,
+  samples: {first: samples('sample')},
+  hidden: {...PRINTEMPS.hidden, sample: 'hidden'},
+};
+/** A volume that keeps the choices taken and whose movements are independent. */
+const SECOND = {
+  ...ETE,
+  ...NAMES,
+  titleMusic: REVISION.titleMusic,
+  samples: {first: samples('sample'), cleared: samples('later')},
 };
 
 /** Runs scripts in a host without output. `step` advances native frames. */
 async function play(
   scripts,
-  {movie = true, config = new HimorogiConfig(), saves = new Map(), opening = false} = {},
+  {
+    movie = true,
+    config = new HimorogiConfig(),
+    saves = new Map(),
+    opening = false,
+    revision = REVISION,
+  } = {},
 ) {
   const log = [],
     drawn = [],
@@ -310,7 +326,7 @@ async function play(
     quit: () => (quit = true),
     random: () => 0,
   };
-  const game = new HimorogiGame(host, REVISION, config);
+  const game = new HimorogiGame(host, revision, config);
   await game.start(opening ? 'logos' : 'scenario');
   let now = 0;
   const step = async (frames = 1) => {
@@ -739,6 +755,7 @@ test('a save keeps the native layout', () => {
       scale: i === 1 ? 100 : 0,
       drawn: i === 1 ? {x: 390, y: 0, width: 500, height: 720} : {x: 0, y: 0, width: 0, height: 0},
       picture: i === 1 ? {width: 500, height: 720} : {width: 0, height: 0},
+      movement: null,
     })),
     face: '',
     message: encodeCp932('ああ'),
@@ -753,11 +770,14 @@ test('a save keeps the native layout', () => {
     chapter: 1,
     choice: 0,
     options: [],
+    bgmLoops: true,
+    levels: [100, 100],
+    history: [],
     date: [2025, 11, 16, 19, 47, 10],
   };
   const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
   pixels.set([1, 2, 3, 255]);
-  const bytes = encodeSave(state, pixels);
+  const bytes = encodeSave(state, pixels, PRINTEMPS_SAVE);
   // 0x100176E0 writes these places, and a save of the original has the same values in them.
   assert.equal(bytes.length, 45494 + 207152);
   const view = new ByteView(bytes, {littleEndian: true});
@@ -773,10 +793,12 @@ test('a save keeps the native layout', () => {
   assert.deepEqual([block.u32(0x14d4), block.u8(0x314df)], [1, 1]);
   assert.equal(String.fromCharCode(...block.cString(0x314e1, 256)), 'bgm01a');
   assert.equal(block.u16(0x32924), 2025);
-  assert.deepEqual(decodeSave(bytes).state, state);
-  assert.ok(isSave(bytes));
-  assert.ok(!isSave(bytes.subarray(0, bytes.length - 1)));
-  assert.equal(decodeSave(new Uint8Array(100)), null);
+  assert.deepEqual(decodeSave(bytes, PRINTEMPS_SAVE).state, state);
+  assert.ok(isSave(bytes, PRINTEMPS_SAVE));
+  assert.ok(!isSave(bytes.subarray(0, bytes.length - 1), PRINTEMPS_SAVE));
+  assert.equal(decodeSave(new Uint8Array(100), PRINTEMPS_SAVE), null);
+  // A save of another volume is not taken for one of this one.
+  assert.ok(!isSave(bytes, ETE_SAVE));
 });
 
 test('a saved message comes back with its scene, speaker and voice', async () => {
@@ -1164,7 +1186,7 @@ test('a save that does not match its script leaves the game running', async () =
   await run.click(...at.quickSave);
   await run.step(110);
   const good = run.saves.get('SAVEDATA00.DAT');
-  const {state} = decodeSave(good);
+  const {state} = decodeSave(good, PRINTEMPS_SAVE);
   const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
   const option = {text: encodeCp932('はい'), target: 1};
   const damaged = [
@@ -1179,7 +1201,7 @@ test('a save that does not match its script leaves the game running', async () =
   await run.step(10);
   const before = run.game.snapshot();
   for (const bad of damaged) {
-    run.saves.set('SAVEDATA00.DAT', encodeSave(bad, pixels));
+    run.saves.set('SAVEDATA00.DAT', encodeSave(bad, pixels, PRINTEMPS_SAVE));
     run.log.length = 0;
     await run.click(...at.quickLoad);
     await run.step(30);
@@ -1205,7 +1227,7 @@ test('a save that does not match its script leaves the game running', async () =
   assert.equal(run.game.snapshot().message, 7);
 
   // From the title, the menu comes back.
-  run.saves.set('SAVEDATA00.DAT', encodeSave(damaged[0], pixels));
+  run.saves.set('SAVEDATA00.DAT', encodeSave(damaged[0], pixels, PRINTEMPS_SAVE));
   const title = await play(STORY, {saves: run.saves, opening: true});
   await title.until(() => title.screen() === 'title', 15);
   for (let i = 0; i < 3; i++) await title.click(100, 100);
@@ -1316,4 +1338,366 @@ test('a finger drags a picture that is larger than the screen', async () => {
   assert.equal(top, 620);
   await run.click(150, 200);
   assert.equal(run.game.pans, false);
+});
+
+/** Opcodes 72, 73, 74 and 75: a movement of slot 1 that is prepared, started and given up. */
+const movement = {
+  from: (x, y, alpha, {endless = 0, angle = 90} = {}) => [
+    ...[0x72, 20, 0, 1],
+    ...[x, y, 100, 100, alpha, endless, 0, angle].flatMap(u16),
+  ],
+  to: (x, y, alpha, ms, easing = 3) => [
+    ...[0x73, 20, 1, easing],
+    ...[x, y, 100, 100].flatMap(u16),
+    ...u32(alpha),
+    ...u32(ms),
+  ],
+  start: () => [0x74, 4, 0, 0],
+  end: () => [0x75, 4, 0, 0],
+};
+const sprite = (name, x) => [
+  ...[0x12, 4, 1, name.length, ...ascii(name)],
+  ...[0x13, 8, 1, 100, ...u16(x), ...u16(0)],
+];
+const view = (bytes) => new ByteView(new Uint8Array(bytes), {littleEndian: true});
+
+test('a swinging movement returns to where it began on one axis', () => {
+  for (const [easing, middle, end] of [
+    [4, [80, 200], [180, 0]],
+    [5, [180, 141], [-20, 200]],
+  ]) {
+    const tween = new SpriteTween();
+    tween.picture = {width: 40, height: 60};
+    tween.setStart(view(movement.from(0, 0, 255)));
+    tween.setEnd(view(movement.to(200, 200, 255, 1000, easing)));
+    tween.start(0);
+    tween.update(500, false);
+    assert.deepEqual([tween.current.x, tween.current.y], middle);
+    tween.update(999.9, false);
+    assert.ok(Math.abs(tween.current[easing === 4 ? 'y' : 'x'] - end[easing === 4 ? 1 : 0]) < 8);
+  }
+});
+
+test('independent movements outlast messages, and what they hide is taken away', async () => {
+  const script = {
+    'start.s': [
+      ...sprite('suo.png', 640),
+      ...op.scene(1),
+      ...movement.from(640, 0, 255),
+      ...movement.to(1000, 0, 0, 4000),
+      ...movement.start(),
+      ...op.message('ああ'),
+      ...op.message('いい'),
+      ...movement.end(),
+      ...op.message('うう'),
+      ...op.wait(60000),
+    ],
+  };
+  const fades = async (revision) => {
+    const run = await play(script, {revision});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.step(20);
+    await run.click(500, 300);
+    await run.step(20);
+    const during = alphaOf(run, 'fgimage/suo.png');
+    await run.click(500, 300);
+    await run.step(5);
+    return [during > 100 && during < 255, alphaOf(run, 'fgimage/suo.png')];
+  };
+  assert.deepEqual(await fades(SECOND), [true, undefined]);
+  // Elsewhere the first message ends it.
+  assert.deepEqual(await fades(REVISION), [false, undefined]);
+});
+
+test('a fast-forward leaves sprites at the end of the movements it passed', async () => {
+  const config = new HimorogiConfig();
+  config.markRead(1);
+  const run = await play(
+    {
+      'start.s': [
+        ...sprite('suo.png', 640),
+        ...op.scene(1),
+        ...op.number(1),
+        ...op.message('ああ'),
+        ...movement.from(640, 0, 255),
+        ...movement.to(1000, 40, 255, 500),
+        ...movement.start(),
+        ...op.number(2),
+        ...op.message('いい'),
+      ],
+    },
+    {config, revision: SECOND},
+  );
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(840, 709);
+  await run.until(() => run.game.snapshot().message === 2);
+  await run.step(5);
+  await run.click(...summer.quickSave);
+  const {sprites} = decodeSave(run.saves.get('SAVEDATA00.DAT'), ETE_SAVE).state;
+  assert.deepEqual([sprites[1].x, sprites[1].y], [1000, 40]);
+  assert.equal(alphaOf(run, 'fgimage/suo.png'), 255);
+});
+
+test('a fast-forward shows the page of vertical text it stopped on', async () => {
+  const config = new HimorogiConfig();
+  config.markRead(1);
+  const run = await play(
+    {
+      'start.s': [
+        ...op.window(1),
+        ...op.showWindow(),
+        ...op.number(1),
+        ...op.message('ああ'),
+        ...op.message('いい'),
+        ...op.number(2),
+        ...op.message('うう'),
+        ...op.wait(60000),
+      ],
+    },
+    {config, revision: SECOND},
+  );
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(840, 709);
+  await run.until(() => run.game.snapshot().message === 2);
+  await run.step(30);
+  const page = run.layers.findLast(({width, text}) => width === 1280 && text).text;
+  assert.equal(page, 'ああいいうう');
+});
+
+/** The buttons of the second volume. */
+const summer = {
+  rewind: [887, 709],
+  quickSave: [930, 709],
+  quickLoad: [970, 709],
+  save: [1010, 709],
+  exit: [1180, 709],
+};
+/** Two questions, each of which records its answer. */
+const QUESTIONS = (() => {
+  const question = (start, variable, text) => {
+    const head = [...op.window(0), ...op.showWindow(), ...op.message(text)];
+    const body = start + head.length + 4 + 2 * (8 + 4) + 4;
+    const answer = op.set(variable, 1);
+    return [
+      ...[...head, ...op.options()],
+      ...[...op.option('はい', body), ...op.option('いえ', body + answer.length)],
+      ...[...op.choice(variable), ...answer],
+    ];
+  };
+  const first = question(0, 1, 'どう');
+  return {
+    'story.s': [
+      ...first,
+      ...question(first.length, 2, 'なぜ'),
+      ...op.message('ああ'),
+      ...op.wait(60000),
+    ],
+    'start.s': [0x02, 4, 0, 7, ...ascii('story.s')],
+  };
+})();
+const answer = async (run, option) => {
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.step(10);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().mode === 'choice');
+  await run.step(2);
+  await run.click(300, option ? 300 : 220);
+  await run.until(() => run.game.snapshot().mode === 'message');
+};
+
+test('the window returns to the choices taken, also those of a save', async () => {
+  const run = await play(QUESTIONS, {revision: SECOND});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  // Nothing has been chosen yet.
+  await run.click(...summer.rewind);
+  assert.equal(run.game.snapshot().mode, 'message');
+  await answer(run, 0);
+  await answer(run, 0);
+  assert.deepEqual([...run.game.variables.subarray(1, 3)], [1, 1]);
+  await run.click(...summer.quickSave);
+
+  const returns = async (game) => {
+    await game.click(...summer.rewind);
+    await game.until(() => game.game.snapshot().mode === 'choice');
+    assert.deepEqual([...game.game.variables.subarray(1, 3)], [1, 0]);
+    assert.equal(windowText(game)[1], 'なぜ');
+    await game.step(2);
+    await game.click(...summer.rewind);
+    await game.step(5);
+    assert.deepEqual([...game.game.variables.subarray(1, 3)], [0, 0]);
+    // The other answer leads on, and the way back is gone.
+    await game.click(300, 300);
+    await game.until(() => game.game.snapshot().mode === 'message');
+    assert.deepEqual([...game.game.variables.subarray(1, 3)], [0, 0]);
+  };
+  await returns(run);
+
+  const again = await play(QUESTIONS, {revision: SECOND, saves: run.saves});
+  await again.until(() => again.game.snapshot().mode === 'message');
+  await again.click(...summer.quickLoad);
+  await again.step(30);
+  await again.click(...at.yes);
+  await again.until(() => again.screen() === null);
+  await returns(again);
+});
+
+test('a save of the second volume keeps movements, levels and the choices taken', () => {
+  const place = (x, alpha) => ({x, y: 5, width: 500, height: 360, alpha});
+  const nothing = {x: 0, y: 0, width: 0, height: 0};
+  const sprites = Array.from({length: 10}, (_, i) => ({
+    name: i === 1 ? 'srik.png' : '',
+    x: i === 1 ? 640 : 0,
+    y: 0,
+    scale: i === 1 ? 50 : 0,
+    drawn: i === 1 ? {x: 390, y: 0, width: 500, height: 360} : nothing,
+    picture: i === 1 ? {width: 1000, height: 720} : {width: 0, height: 0},
+    movement: null,
+  }));
+  const moving = {
+    ...{active: true, prepared: true, endless: true, repeat: 2, angle: 90, easing: 1},
+    ...{halfWidth: 500, duration: 1500, from: place(640, 255), to: place(700, 0)},
+  };
+  const still = {
+    ...{active: false, prepared: false, endless: false, repeat: 0, angle: 0, easing: 0},
+    ...{halfWidth: 0, duration: 0, from: {...nothing, alpha: 0}, to: {...nothing, alpha: 0}},
+  };
+  const line = (text) => ({text: encodeCp932(text), name: new Uint8Array(), voice: ''});
+  const choice = (index) => ({
+    ...{script: `s${index}.s`, position: 100 + index, background: `bg${index}.bmp`, solid: false},
+    ...{
+      sprites,
+      face: `face${index}.bmp`,
+      message: encodeCp932('どう'),
+      speaker: encodeCp932('蘇芳'),
+    },
+    variables: Int32Array.from({length: 256}, (_, i) => i * index),
+    backlog: [line('ああ')],
+    ...{bgm: `bgm${index}`, effects: ['', `bell${index}`], chapter: index, choice: 10 + index},
+    options: [
+      {text: encodeCp932('はい'), target: 7 * index},
+      {text: encodeCp932('いえ'), target: 9 * index},
+    ],
+  });
+  const backlog = [line('ああ'), line('※　はい　※'), line('いい'), line('※　いえ　※')];
+  const state = {
+    ...choice(3),
+    ...{mode: 'message', windowStyle: 0, windowShown: true, pageMessages: 0, backlog},
+    sprites: sprites.map((entry, i) => ({...entry, movement: i === 1 ? moving : still})),
+    ...{bgmLoops: false, levels: [50, 30], date: [2025, 1, 2, 3, 4, 5]},
+    // The backlog of a choice ends where its answer follows.
+    history: [choice(1), {...choice(2), backlog: backlog.slice(0, 3)}],
+  };
+  const pixels = new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4);
+  const bytes = encodeSave(state, pixels, ETE_SAVE);
+  assert.equal(bytes.length, 45494 + 486316);
+  assert.deepEqual(decodeSave(bytes, ETE_SAVE).state, state);
+  const block = new ByteView(bytes.subarray(45494), {littleEndian: true});
+  // Places 0x10016C60 of the second volume writes.
+  assert.deepEqual([block.i32(0xc0c + 4), block.u8(0xdd1), block.i32(0x104c + 4)], [640, 1, 1500]);
+  assert.deepEqual([block.u32(0x31514), block.u32(0x31518), block.u8(0x3151c)], [50, 30, 0]);
+  assert.deepEqual([block.u8(0x3151d), block.u32(0x31524), block.u8(0x650e1)], [2, 102, 12]);
+  assert.equal(String.fromCharCode(...block.cString(0x6ab60 + 128, 128)), 'bgm2');
+});
+
+test('a script lowers and raises the music, which can play once', async () => {
+  const music = (name, loop) => [0x22, 5, 0, loop, name.length, ...ascii(name)];
+  const level = (opcode, percent, ms) => [opcode, 8, percent, percent, ...u32(ms)];
+  const volumes = [];
+  const run = await play(
+    {
+      'start.s': [
+        ...op.wait(100),
+        ...music('one', 0),
+        ...music('two', 1),
+        ...level(0xbb, 50, 200),
+        ...op.wait(500),
+        ...level(0xbc, 100, 200),
+        ...op.wait(60000),
+      ],
+    },
+    {revision: SECOND},
+  );
+  run.config.bgmVolume = 80;
+  const {playSound} = run.host;
+  run.host.playSound = (...args) => ({...playSound(...args), setVolume: (v) => volumes.push(v)});
+  await run.step(90);
+  assert.ok(run.log.includes('+bgm/one.ogg') && run.log.includes('+bgm/two.ogg loop'));
+  assert.equal(Math.min(...volumes), 40);
+  assert.equal(volumes.at(-1), 80);
+});
+
+test('the other credits have pictures and music of their own', async () => {
+  const run = await play({'start.s': [...op.credits(3), ...op.end()]}, {revision: SECOND});
+  await run.step(3);
+  assert.equal(run.game.snapshot().mode, 'credits');
+  assert.ok(run.log.includes('+bgm/eds_a.ogg'));
+  assert.ok(run.log.includes('system/credit15_a.png'));
+  assert.ok(run.log.includes('system/creditbase05.bmp'));
+});
+
+test('a finished volume offers its epilogue', async () => {
+  const config = new HimorogiConfig();
+  const all = [...'12345'].map(Number);
+  for (const flag of all.slice(1)) config.setCleared(flag);
+  const finish = {
+    'start.s': [0x57, 4, 0, 0, ...op.cleared(1), 0x57, 4, 0, 0, ...op.end()],
+    [SECOND.epilogue]: op.message('ああ'),
+  };
+  config.recordCompletion(SECOND);
+  assert.equal(config.hasFinished(SECOND), false);
+  const run = await play(finish, {config, revision: SECOND});
+  await run.until(() => run.screen() !== null);
+  assert.ok(config.hasFinished(SECOND));
+  await run.until(() => run.screen() === 'title');
+  for (let i = 0; i < 3; i++) await run.click(100, 100);
+  await run.click(1150, 610);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  assert.equal(run.game.snapshot().script, SECOND.epilogue);
+});
+
+test('an ending is played again by itself, and the endings follow', async () => {
+  const config = new HimorogiConfig();
+  config.setCleared(2);
+  const [unreached, replay] = SECOND.layout.endings.replays;
+  const scripts = {
+    'start.s': op.message('いい'),
+    [unreached]: op.message('うう'),
+    // The script that would follow is not part of the ending.
+    [replay]: [...op.message('ああ'), 0x02, 4, 0, 7, ...ascii('start.s'), ...op.end()],
+  };
+  const open = async () => {
+    const run = await play(scripts, {config, opening: true, revision: SECOND});
+    await run.until(() => run.screen() === 'title');
+    for (let i = 0; i < 3; i++) await run.click(100, 100);
+    await run.click(1150, 430);
+    await run.until(() => run.screen() === 'extras');
+    await run.step(60);
+    await run.click(...at.extra(4));
+    await run.step(90);
+    await run.click(400, 220);
+    assert.equal(run.screen(), 'endings');
+    await run.click(400, 280);
+    await run.until(() => run.game.snapshot().mode === 'message');
+    assert.equal(run.game.snapshot().script, replay);
+    await run.step(10);
+    return run;
+  };
+  const run = await open();
+  // It cannot be saved.
+  await run.click(...summer.save);
+  assert.equal(run.screen(), null);
+  await run.click(500, 300);
+  await run.until(() => run.screen() === 'endings');
+  await run.until(() => run.log.at(-1) === '+bgm/bgm14.ogg loop');
+  await run.click(...at.closeExtra);
+  await run.until(() => run.screen() === 'extras');
+
+  const left = await open();
+  await left.click(...summer.exit);
+  await left.step(50);
+  assert.ok(left.log.includes('system/exit_04_base.png'));
+  await left.click(580, 333);
+  await left.step(100);
+  await left.click(...at.yes);
+  await left.until(() => left.screen() === 'endings');
 });

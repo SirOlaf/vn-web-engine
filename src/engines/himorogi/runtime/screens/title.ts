@@ -1,3 +1,4 @@
+import type {HimorogiLayout} from '../../revision.js';
 import type {HimorogiImage} from '../host.js';
 import {easeLogarithmic, radians} from '../tween.js';
 import {
@@ -14,32 +15,22 @@ import {
   type ScreenContext,
 } from './screen.js';
 
-/** Start, load, configuration, extras, exit (0x1002BA60). */
-const ITEMS: readonly Rect[] = [
-  [1093, 148, 1230, 201],
-  [1093, 250, 1249, 303],
-  [1093, 352, 1238, 405],
-  [1093, 454, 1258, 507],
-  [1093, 556, 1229, 609],
-];
+/** Right edges of start, load, configuration, extras, exit and the epilogue (0x1002BA60). */
+const ITEM_EDGES = [1230, 1249, 1238, 1258, 1229, 1229] as const;
+const ITEM_X = 1093;
 const START = 0,
   EXTRAS = 3,
-  EXIT = 4;
+  EXIT = 4,
+  EPILOGUE = 5;
 const ITEM_WIDTH = 166,
   ITEM_HEIGHT = 54;
 /** Where the menu's sheet rests, and where it slides in from. */
 const SHEET_X = 1080,
   SHEET_FROM = 1280;
 
-/** Pictures of the logo, in drawing order, and when each one follows the one before. */
-const LOGO = [
-  {name: 'flower02.png', x: 520, y: 75, order: 1},
-  {name: 'flower03.png', x: 316, y: 80, order: 2},
-  {name: 'flower01.png', x: 370, y: 240, order: 0},
-  {name: 'title_logo.png', x: 234, y: 240, order: 3},
-] as const;
-/** Logo once a route is cleared. */
-const CLEARED_LOGO = [{name: 'title_logo2.png', x: 0, y: 0, order: 0}] as const;
+type Logo = HimorogiLayout['title']['logo'];
+/** Logo once the volume is finished. */
+const CLEARED_LOGO: Logo = [{name: 'title_logo2.png', x: 0, y: 0, order: 0}];
 const LOGO_FADE = 1800,
   CLEARED_LOGO_FADE = 2000;
 /** A picture of the logo starts once the one before it has reached this opacity. */
@@ -66,11 +57,12 @@ export class TitleScreen implements Screen {
   private logoAlphas: number[];
   private menuShown = true;
   private hovered = -1;
+  private readonly items: readonly Rect[];
 
   private constructor(
     private readonly context: ScreenContext,
     private readonly base: HimorogiImage,
-    private readonly logo: readonly (typeof LOGO | typeof CLEARED_LOGO)[number][],
+    private readonly logo: Logo,
     private readonly pictures: readonly HimorogiImage[],
     private readonly sheet: HimorogiImage,
     private readonly parts: HimorogiImage,
@@ -79,15 +71,29 @@ export class TitleScreen implements Screen {
   ) {
     this.stage = new Stage(context, 1);
     this.logoAlphas = logo.map(() => (opening ? 0 : 255));
+    const {epilogue, layout} = context.revision;
+    const {top, pitch} = layout.title.items;
+    this.items = ITEM_EDGES.slice(0, epilogue && this.cleared ? 6 : 5).map((right, i) => {
+      const y = pitch * i + top;
+      return [ITEM_X, y, right, y + ITEM_HEIGHT - 1];
+    });
   }
   private get cleared(): boolean {
-    return this.context.config.routeCleared;
+    return this.context.config.hasFinished(this.context.revision);
+  }
+  private get offersExtras(): boolean {
+    const {config, revision} = this.context;
+    return config.opens(revision.unlocks.extras);
+  }
+  /** The chosen item leaves the title behind. */
+  private get ends(): boolean {
+    return [START, EXIT, EPILOGUE].includes(this.hovered);
   }
 
   static async load(context: ScreenContext, opening: boolean): Promise<TitleScreen> {
-    const {config, host} = context;
-    const cleared = config.routeCleared;
-    const logo = cleared ? CLEARED_LOGO : LOGO;
+    const {config, host, revision} = context;
+    const cleared = config.hasFinished(revision);
+    const logo = cleared ? CLEARED_LOGO : revision.layout.title.logo;
     const [base, sheet, parts, ...pictures] = await screenPictures(
       host,
       cleared ? 'title_base2.png' : 'title_base.png',
@@ -123,14 +129,18 @@ export class TitleScreen implements Screen {
         return stage.update(now) ? this.enter('hide', 500) : null;
       case 'hide':
         if (!stage.update(now)) return null;
-        if (this.hovered === START || this.hovered === EXIT) return this.enter('black', 2000);
+        if (this.ends) return this.enter('black', 2000);
         return {
           kind: 'open',
           screen: (['load', 'configuration', 'extras'] as const)[this.hovered - 1]!,
         };
       case 'black':
         if (!stage.update(now)) return null;
-        return {kind: this.hovered === START ? 'new-game' : 'quit'};
+        if (this.hovered === EXIT) return {kind: 'quit'};
+        return {
+          kind: 'new-game',
+          script: this.hovered === EPILOGUE ? context.revision.epilogue : undefined,
+        };
     }
   }
 
@@ -153,13 +163,13 @@ export class TitleScreen implements Screen {
     const {context} = this;
     const {input} = context;
     if (this.menuShown) {
-      this.hovered = hoveredArea(input, ITEMS);
-      if (this.hovered === EXTRAS && !this.cleared) this.hovered = -1;
+      this.hovered = hoveredArea(input, this.items);
+      if (this.hovered === EXTRAS && !this.offersExtras) this.hovered = -1;
       if (input.left) {
         input.clear();
         if (this.hovered < 0) return null;
         context.play('sys_title');
-        if (this.hovered === START || this.hovered === EXIT) context.music.fadeOut(3000);
+        if (this.ends) context.music.fadeOut(3000);
         return this.enter('blink', 800);
       }
     }
@@ -190,11 +200,11 @@ export class TitleScreen implements Screen {
     const x = phase === 'slide' ? SHEET_FROM - Math.trunc(eased * 200) : SHEET_X;
     const alpha = phase === 'hide' ? 255 - this.stage.alpha : 255;
     blit(context, this.sheet, [x, 0], 200, 720, 0, 0, alpha);
-    ITEMS.forEach((_, i) => {
-      const y = 102 * i + 148;
+    const {unlockedExtras} = context.revision.layout.title.items;
+    this.items.forEach(([, y], i) => {
       const item = (sourceX: number, sourceY: number, opacity: number): void =>
         blit(context, this.parts, [x + 12, y], ITEM_WIDTH, ITEM_HEIGHT, sourceX, sourceY, opacity);
-      item(0, ITEM_HEIGHT * (i === EXTRAS && this.cleared ? 5 : i), alpha);
+      item(0, ITEM_HEIGHT * (i === EXTRAS && this.offersExtras ? unlockedExtras : i), alpha);
       if (i !== this.hovered) return;
       if (phase === 'menu') item(ITEM_WIDTH, ITEM_HEIGHT * i, 255);
       if (phase !== 'blink') return;

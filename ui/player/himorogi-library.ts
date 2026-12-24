@@ -1,16 +1,17 @@
 import {writable} from 'svelte/store';
 import {CONFIG_FILE, CONFIG_SIZE} from '../../src/engines/himorogi/config.js';
-import {isSave, isSaveFileName} from '../../src/engines/himorogi/save-data.js';
+import {isSave, isSaveFileName, type SaveLayout} from '../../src/engines/himorogi/save-data.js';
 import {HIMOROGI_REVISIONS, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {IndexedDbStore} from '../../src/platform/store.js';
 
 export interface HimorogiActiveGame {
   readonly title: string;
   readonly namespace: readonly string[];
+  readonly save: SaveLayout;
 }
 
 export function himorogiGame(revision: HimorogiRevision): HimorogiActiveGame {
-  return {title: revision.title, namespace: ['himorogi', revision.id]};
+  return {title: revision.title, namespace: ['himorogi', revision.id], save: revision.save};
 }
 
 /** Every supported volume keeps its own save folder. */
@@ -47,7 +48,9 @@ export function writeHimorogiSave(
 ): Promise<void> {
   const file = name.toUpperCase();
   const known =
-    file === CONFIG_FILE ? bytes.length === CONFIG_SIZE : isSaveFileName(file) && isSave(bytes);
+    file === CONFIG_FILE
+      ? bytes.length === CONFIG_SIZE
+      : isSaveFileName(file) && isSave(bytes, game.save);
   if (!known) throw new Error('Choose config.dat or a savedata file of this game’s save folder.');
   return withSaves(game, (store) => store.put(file, bytes));
 }

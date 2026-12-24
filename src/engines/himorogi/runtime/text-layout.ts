@@ -37,10 +37,11 @@ export class MessageLayout {
     private readonly bytes: Uint8Array,
     private readonly vertical: boolean,
     x = 0,
-    y = 0,
+    /** Where every column of vertical text starts. */
+    private readonly top = 0,
   ) {
     this.x = x;
-    this.y = y;
+    this.y = top;
     this.view = new ByteView(bytes);
   }
 
@@ -106,7 +107,7 @@ export class MessageLayout {
   private newLine(): void {
     if (this.vertical) {
       this.x -= LINE_PITCH;
-      this.y = 0;
+      this.y = this.top;
     } else {
       this.x = 0;
       this.y += LINE_PITCH;

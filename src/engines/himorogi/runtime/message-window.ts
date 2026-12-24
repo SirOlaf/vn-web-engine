@@ -1,5 +1,5 @@
 import type {HimorogiConfig} from '../config.js';
-import type {HimorogiRevision} from '../revision.js';
+import type {HimorogiRevision, WindowButton, WindowCommand} from '../revision.js';
 import type {ChoicePictures} from './choice.js';
 import {
   loadPicture,
@@ -11,43 +11,8 @@ import {
 import type {HimorogiInput} from './input.js';
 import {layoutLine, LINE_PITCH, MessageLayout, RUBY_SIZE, type PlacedGlyph} from './text-layout.js';
 
-export type WindowCommand =
-  | 'hide'
-  | 'voice'
-  | 'backlog'
-  | 'skip'
-  | 'auto'
-  | 'forward'
-  | 'quick-save'
-  | 'quick-load'
-  | 'save'
-  | 'load'
-  | 'configuration'
-  | 'exit';
-
-interface Button {
-  readonly command: WindowCommand;
-  /** Pointer area: left, top, right, bottom (scene+9780). */
-  readonly area: readonly [number, number, number, number];
-  /** Highlight in `window_menu.png`: x, width, height; y is 20 (scene+9396). */
-  readonly picture: readonly [number, number, number];
-}
-
-const BUTTONS: readonly Button[] = [
-  {command: 'hide', area: [608, 701, 624, 716], picture: [8, 15, 15]},
-  {command: 'voice', area: [635, 701, 680, 717], picture: [35, 45, 16]},
-  {command: 'backlog', area: [692, 701, 760, 717], picture: [92, 68, 16]},
-  {command: 'skip', area: [772, 701, 802, 717], picture: [172, 30, 16]},
-  {command: 'auto', area: [814, 701, 854, 717], picture: [214, 40, 16]},
-  {command: 'forward', area: [866, 701, 904, 717], picture: [266, 38, 16]},
-  {command: 'quick-save', area: [916, 701, 952, 717], picture: [316, 28, 16]},
-  {command: 'quick-load', area: [956, 701, 996, 717], picture: [356, 28, 16]},
-  {command: 'save', area: [996, 701, 1032, 717], picture: [396, 36, 16]},
-  {command: 'load', area: [1044, 701, 1084, 717], picture: [444, 40, 16]},
-  {command: 'configuration', area: [1096, 701, 1150, 717], picture: [496, 54, 16]},
-  {command: 'exit', area: [1162, 701, 1195, 717], picture: [562, 33, 16]},
-];
-
+/** A window style that shows nothing but its buttons. */
+const BUTTONS_ONLY = 2;
 const WAIT_FRAMES = 29,
   WAIT_FRAME_MS = 50;
 const VERTICAL_START = 1200;
@@ -67,7 +32,7 @@ export class MessageWindow {
   fade: number | null = null;
   private pictures: Pictures | null = null;
   private background: HimorogiImage | null = null;
-  /** 0 is the normal window; others are pages of vertical text. */
+  /** 0 is the normal window, 1 a page of vertical text, and 2 only has buttons. */
   private style = 0;
   /** Created by `select`, in the size of the style. */
   private text!: HimorogiTextLayer;
@@ -76,7 +41,7 @@ export class MessageWindow {
   private pageX = VERTICAL_START;
   /** Messages on the page of vertical text. */
   pageMessages = 0;
-  private hovered: Button | null = null;
+  private hovered: WindowButton | null = null;
   private gaugeIndex = 0;
   private gaugeAnimation: {kind: number; started: number} | null = null;
   private end = {x: 0, y: 0};
@@ -119,7 +84,10 @@ export class MessageWindow {
 
   /** Opcode B6 (0x1001F480). */
   async select(style: number): Promise<void> {
-    this.background = await loadPicture(this.host, `system/window${style || ''}.png`);
+    this.background =
+      style === BUTTONS_ONLY
+        ? null
+        : await loadPicture(this.host, `system/window${style || ''}.png`);
     this.style = style;
     this.text = style ? this.host.createTextLayer(1280, 720) : this.host.createTextLayer(640, 200);
     this.clearPage();
@@ -148,7 +116,7 @@ export class MessageWindow {
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
     if (this.style) {
       this.pageMessages++;
-      return new MessageLayout(message, true, this.pageX, 0);
+      return new MessageLayout(message, true, this.pageX, this.revision.layout.pageTop);
     }
     this.clearText();
     this.writeName(name);
@@ -190,6 +158,15 @@ export class MessageWindow {
     if (this.style && layout) this.pageX = layout.x - LINE_PITCH;
     else this.clearText();
   }
+  /** Counts a message that fast-forwarding passed, which `resumePage` shows. */
+  passMessage(): void {
+    if (this.style) this.pageMessages++;
+  }
+  /** Shows the messages of the page again, after which the next one follows. */
+  resumePage(messages: readonly Uint8Array[]): void {
+    this.clearPage();
+    if (messages.length) this.endMessage(this.restore(messages, new Uint8Array()));
+  }
   private writeName(name: Uint8Array, y = 6): void {
     for (const glyph of layoutLine(name, 16, y)) this.speaker.add(glyph, 0);
   }
@@ -201,27 +178,16 @@ export class MessageWindow {
 
   update(
     input: HimorogiInput,
-    state: {
-      voice: boolean;
-      skip: boolean;
-      auto: boolean;
-      forward: boolean;
-      quickSave: boolean;
-      quickLoad: boolean;
-    },
+    /** Buttons that do nothing now. */
+    disabled: ReadonlySet<WindowCommand>,
   ): WindowCommand | null {
-    this.hovered = BUTTONS.find(({area}) => input.inside(area)) ?? null;
-    const {command} = this.hovered ?? {};
-    if (
-      (command === 'skip' && state.skip) ||
-      (command === 'auto' && state.auto) ||
-      (command === 'forward' && !state.forward) ||
-      (command === 'voice' && !state.voice) ||
-      (command === 'quick-save' && !state.quickSave) ||
-      (command === 'quick-load' && !state.quickLoad)
-    )
-      this.hovered = null;
+    this.hovered = this.menu.buttons.find(({area}) => input.inside(area)) ?? null;
+    if (this.hovered && disabled.has(this.hovered.command)) this.hovered = null;
     return this.hovered && input.left ? this.hovered.command : null;
+  }
+
+  private get menu(): HimorogiRevision['layout']['menu'] {
+    return this.revision.layout.menu;
   }
 
   /** Opacity of the window's background, 0 to 255. */
@@ -240,10 +206,11 @@ export class MessageWindow {
     const {canvas} = this.host;
     const {frame, menu} = this.pictures;
     const {opacity} = this;
+    const {x, width} = this.menu;
     if (this.style) {
       if (this.background)
         canvas.draw(this.background, 0, 0, 1280, 720, 0, 0, 1280, 720, this.fade ?? opacity);
-      canvas.draw(menu, 600, 701, 610, 20, 0, 0, 610, 20, this.fade ?? 255);
+      canvas.draw(menu, x, 701, width, 20, 0, 0, width, 20, this.fade ?? 255);
       if (this.fade !== null) return;
       canvas.draw(this.text, 0, 0, 1280, 720, 0, 0, 1280, 720);
       canvas.draw(this.ruby, 0, 0, 1280, 720, 0, 0, 1280, 720);
@@ -251,15 +218,16 @@ export class MessageWindow {
       if (this.background)
         canvas.draw(this.background, 63, 541, 1149, 156, 0, 0, 1149, 156, opacity);
       canvas.draw(frame, 0, 420, 1280, 300, 0, 0, 1280, 300);
-      canvas.draw(menu, 600, 701, 610, 20, 0, 0, 610, 20);
+      canvas.draw(menu, x, 701, width, 20, 0, 0, width, 20);
       this.drawGauge(state.affection, state.now);
       canvas.draw(this.speaker, 250, 566, 640, 200, 0, 0, 640, 200);
       canvas.draw(this.text, 340, 572, 640, 200, 0, 0, 640, 200);
       canvas.draw(this.ruby, 340, 572 - RUBY_SIZE, 1280, 720, 0, 0, 1280, 720);
       if (state.face) canvas.draw(state.face, 65, 543, 178, 152, 0, 0, 178, 152);
     }
-    if (state.skip) this.drawButton(BUTTONS[3]!);
-    if (state.auto) this.drawButton(BUTTONS[4]!);
+    for (const button of this.menu.buttons)
+      if ((state.skip && button.command === 'skip') || (state.auto && button.command === 'auto'))
+        this.drawButton(button);
   }
 
   private drawGauge(affection: number, now: number): void {
@@ -295,7 +263,7 @@ export class MessageWindow {
     canvas.draw(gauge, 1156, 434, 84, 104, 0, 104 * this.gaugeIndex, 84, 104);
   }
 
-  private drawButton({area, picture}: Button): void {
+  private drawButton({area, picture}: WindowButton): void {
     const [x, width, height] = picture;
     this.host.canvas.draw(
       this.pictures!.menu,

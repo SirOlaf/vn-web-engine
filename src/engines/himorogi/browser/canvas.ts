@@ -103,6 +103,11 @@ export class BrowserCanvas implements HimorogiCanvas {
   }
 }
 
+/**
+ * Ascent of the fonts for a size of 1. The engine places the baseline of a turned glyph, which is
+ * its upper edge, this far below its position.
+ */
+const ASCENT = 220 / 256;
 /** Code of the full-width space. */
 const SPACE = 0x8140;
 
@@ -143,7 +148,8 @@ export class BrowserTextLayer extends BrowserPicture implements HimorogiTextLaye
       // 65 grey levels become opacities 0, 3, 7, ... 255 (0x1000FC40).
       data[o + 3] = Math.max(0, cell.levels[i]! * 4 - 1);
     }
-    this.context.putImageData(image, glyph.x, glyph.y);
+    const drop = vertical ? Math.round(ASCENT * size) : 0;
+    this.context.putImageData(image, glyph.x, glyph.y + drop);
     this.blank = false;
   }
 }

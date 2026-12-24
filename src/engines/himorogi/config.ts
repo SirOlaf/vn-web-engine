@@ -1,4 +1,5 @@
 import {byteDataView} from '../../core/binary.js';
+import type {HimorogiRevision, HimorogiUnlock} from './revision.js';
 import {SLOTS_PER_PAGE} from './save-data.js';
 
 /** Name of the configuration in the save storage; it also holds the player's progress. */
@@ -6,7 +7,8 @@ export const CONFIG_FILE = 'CONFIG.DAT';
 /** Size of `save/config.dat` in every known volume. */
 export const CONFIG_SIZE = 68308;
 
-const CLEAR_FLAGS = 331,
+const COMPLETED = 210,
+  CLEAR_FLAGS = 331,
   CG_FLAGS = 351,
   CHOICES = 1631,
   READ = 2655,
@@ -192,9 +194,22 @@ export class HimorogiConfig {
   isCleared(flag: number): boolean {
     return this.bytes[CLEAR_FLAGS + flag] === 1;
   }
-  /** A route has been cleared, which changes the logos, the title and the credits. */
+  /** The credits can be skipped. */
   get routeCleared(): boolean {
     return this.isCleared(1);
+  }
+  opens(unlock: HimorogiUnlock): boolean {
+    return 'all' in unlock
+      ? unlock.all.every((flag) => this.isCleared(flag))
+      : unlock.any.some((flag) => this.isCleared(flag));
+  }
+  /** Everything that finishes the volume is cleared, which changes the logos and the title. */
+  hasFinished({completion}: Pick<HimorogiRevision, 'completion'>): boolean {
+    return completion ? this.bytes[COMPLETED] !== 0 : this.isCleared(1);
+  }
+  /** Opcode 57 records that the volume is finished, where a volume has such a flag. */
+  recordCompletion({completion}: Pick<HimorogiRevision, 'completion'>): void {
+    if (completion && this.opens({all: completion})) this.record(COMPLETED, 1);
   }
   setCleared(flag: number): void {
     this.record(CLEAR_FLAGS + flag, 1);

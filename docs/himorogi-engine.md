@@ -139,28 +139,28 @@ The counts are occurrences in Printemps, Été, Automne and Hiver scripts.
 
 ### Flow
 
-| Op      | Counts          | Effect                                                                                                  |
-| ------- | --------------- | ------------------------------------------------------------------------------------------------------- |
-| `01`    | 122 99 90 113   | End. Returns to the title through a 3 s crossfade, or to the extras screen that started the script      |
-| `02`    | 96 86 78 95     | Load the named script and continue at its start                                                         |
-| `04`    | 8 25 13 26      | `var[u16@2] = s32@4`                                                                                    |
-| `05`    | 151 187 137 107 | `var[u16@2] += s32@4`                                                                                   |
-| `06`    | 5 19 12 25      | Jump to `u32@12` if `var[u32@4] == s32@8`                                                               |
-| `07`    | unused          | as `06`, `!=`                                                                                           |
-| `08`    | 10 7 5 7        | as `06`, `>`                                                                                            |
-| `09`    | 0 1 1 2         | as `06`, `<`                                                                                            |
-| `0A 0B` | unused          | as `06`, `>=` and `<=`                                                                                  |
-| `0D`    | 195 112 74 69   | Jump to `u32@4`                                                                                         |
-| `1B`    | 84 61 46 38     | Show the choice; `u8@2` is the choice number                                                            |
-| `1C`    | 84 61 46 38     | Begin a choice: clear the options                                                                       |
-| `1D`    | 196 138 106 85  | Add an option: text, target `u32@4`; at most four                                                       |
-| `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                                  |
-| `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                             |
-| `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                              |
-| `57`    | 0 5 4 2         | Write the configuration file; later volumes also evaluate completion flags                              |
-| `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                           |
-| `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled. Ends a fast-forward until the opening has been seen |
-| `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                                    |
+| Op      | Counts          | Effect                                                                                                     |
+| ------- | --------------- | ---------------------------------------------------------------------------------------------------------- |
+| `01`    | 122 99 90 113   | End. Returns to the title through a 3 s crossfade, or to the endings after a [replay](#replays-of-endings) |
+| `02`    | 96 86 78 95     | Load the named script and continue at its start. A replay ignores it                                       |
+| `04`    | 8 25 13 26      | `var[u16@2] = s32@4`                                                                                       |
+| `05`    | 151 187 137 107 | `var[u16@2] += s32@4`                                                                                      |
+| `06`    | 5 19 12 25      | Jump to `u32@12` if `var[u32@4] == s32@8`                                                                  |
+| `07`    | unused          | as `06`, `!=`                                                                                              |
+| `08`    | 10 7 5 7        | as `06`, `>`                                                                                               |
+| `09`    | 0 1 1 2         | as `06`, `<`                                                                                               |
+| `0A 0B` | unused          | as `06`, `>=` and `<=`                                                                                     |
+| `0D`    | 195 112 74 69   | Jump to `u32@4`                                                                                            |
+| `1B`    | 84 61 46 38     | Show the choice; `u8@2` is the choice number                                                               |
+| `1C`    | 84 61 46 38     | Begin a choice: clear the options                                                                          |
+| `1D`    | 196 138 106 85  | Add an option: text, target `u32@4`; at most four                                                          |
+| `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                                     |
+| `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                                |
+| `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                                 |
+| `57`    | 0 5 4 2         | Write the configuration file; later volumes first record whether the volume is finished                    |
+| `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                              |
+| `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled. Ends a fast-forward until the opening has been seen    |
+| `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                                       |
 
 A new choice target is remembered per choice number and option, and marks options the
 player has taken before.
@@ -176,7 +176,7 @@ player has taken before.
 | `4C` | 21 38 45 34             | Clear the page                                                                                                                                        |
 | `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                               |
 | `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon                                                                                                          |
-| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, others are full-page vertical text on `system/window%d.png`                                             |
+| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, 1 a page of vertical text on `system/window1.png`; from Été, 2 only shows the buttons                   |
 
 A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
 name for the next message or backlog line. That line also takes the voice name.
@@ -230,7 +230,8 @@ There are ten sprite slots, drawn in slot order.
 | `BD` | 0 17 10 8           | Lower channel 1 to `u8@3` percent over `u32@4` ms                   |
 | `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                   |
 
-There are two sound effect channels. The percentages multiply the player's volume setting.
+There are two sound effect channels. The percentages multiply the player's volume setting and change
+linearly. `23` returns the music to 100 percent and `29` channel 1.
 
 When a fast-forward ends at a message or a choice, `0x10028F80` plays the last BGM and the last
 sound of channel 1 again. In Printemps it loops that sound whatever its `u8@3` was. `BA` and an
@@ -299,6 +300,15 @@ With `a = angle * elapsed / duration` in degrees, the easing factor for position
 | 2      | `cos(a)`                |
 | 3      | `elapsed / duration`    |
 
+Two more swing along one axis and return. Été uses them:
+
+| Easing | x                    | y         | Size     |
+| ------ | -------------------- | --------- | -------- |
+| 4      | `elapsed / duration` | `sin(2a)` | `sin(a)` |
+| 5      | `sin(2a)`            | `sin(a)`  | `sin(a)` |
+
+After easing 4 the sprite rests at the y it started from.
+
 Alpha is always linear. A tween ending at alpha 0 clears its slot.
 
 In Printemps, `73` measures percentages against the image of the slot named by the latest
@@ -308,6 +318,12 @@ In Printemps, `73` measures percentages against the image of the slot named by t
 A tween that ends by itself stays prepared, so the next `74` starts it again. Only finishing it
 while it still moves, by `75` or the end of a message, clears that. In Printemps the restarts
 reach only slots without a picture.
+
+From Été, movements are independent of messages: only `75` finishes them early. It also gives up
+those that are prepared but not started, moves the place of `13` to the end of a movement it
+finishes, and clears every slot whose last movement led to alpha 0. While fast-forwarding, `74` puts
+sprites at the end of their movement at once, and movements without an end start again when the
+fast-forward stops (`0x1001D890`, `0x1001D950`, `0x10020DA0` of Été).
 
 ### Movies and credits
 
@@ -322,8 +338,19 @@ Mode 39 plays the credits. It replaces the music with `bgm/eds.ogg`, played once
 3. after pages 5 and 10 the picture fades to white in 2 s and the next background follows;
 4. page 16 stays for 10 s, then everything fades to white in 5 s and the script continues.
 
-Any button skips them once clear flag 1 is set. Version 3 of `B3` uses mode 41 instead, which no
-Printemps script does.
+Any button skips them once clear flag 1 is set.
+
+Version 3 of `B3` uses mode 41 instead, from Été. The sequence is the same with other pictures and
+times, given here for Été:
+
+|                       | Mode 39                          | Mode 41                    |
+| --------------------- | -------------------------------- | -------------------------- |
+| Music                 | `eds_b`                          | `eds_a`                    |
+| Pages                 | `credit01.png` to `credit15.png` | `credit01_a.png` and so on |
+| Backgrounds           | four, changing after 4, 8 and 12 | `creditbase05.bmp`         |
+| Background appears    | 1.5 s                            | 2 s                        |
+| Page fades, stays     | 1 s, 4 s                         | 1 s, 4.6 s                 |
+| Last page stays, ends | 6 s, 5 s                         | 7 s, 5 s                   |
 
 ## Text
 
@@ -331,13 +358,19 @@ The normal font is ＭＳ 明朝 at 26 pixels and the vertical font is `@ＭＳ 
 come from GDI `GetGlyphOutline` with 65 grey levels, mapped to alpha 0 to 255 in steps of
 about 4. A shadow colour is set but never drawn. Full-width spaces advance one em.
 
-|             | Normal window              | Vertical page              |
-| ----------- | -------------------------- | -------------------------- |
-| Text origin | (340, 572)                 | (0, 0), starting at x 1200 |
-| Name origin | (250, 566)                 | none                       |
-| Next line   | y + 42                     | x - 42                     |
-| Line break  | after 22 characters        | after 22 characters        |
-| Page        | cleared after each message | accumulates until `4C`     |
+|             | Normal window              | Vertical page                                     |
+| ----------- | -------------------------- | ------------------------------------------------- |
+| Text origin | (340, 572)                 | (0, 0), starting at x 1200 and y 0, from Été y 48 |
+| Name origin | (250, 566)                 | none                                              |
+| Next line   | y + 42                     | x - 42                                            |
+| Line break  | after 22 characters        | after 22 characters                               |
+| Page        | cleared after each message | accumulates until `4C`                            |
+
+`D3D9Font.dll` adds the ascent of the font to the position of every glyph. For a glyph that is turned
+for vertical text, this puts its upper edge there: 21 pixels below its position at size 24, and 10 at
+size 12 (**Checked**).
+
+When a fast-forward stops on a vertical page, Été shows the messages it passed on that page.
 
 `4D` fades only the vertical pages; the normal window ignores the opacity (`0x1001FCA0`). Scripts
 use it only with a page selected (**Checked**).
@@ -361,13 +394,15 @@ At least one frame passes per character.
 Auto mode waits for the voice to end, or `30 * (100 - autoSpeed)` ms without one. Skip mode
 stops at unread messages unless the player allows skipping them.
 
-The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255. These values are from Printemps only.
+The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255 in
+Printemps and Été.
 
 ## Screens
 
 These are from Printemps. The files in `src/engines/himorogi/runtime/screens/` hold the areas, picture
-offsets and durations of each screen, and name its handler. The pictures were compared with the
-original's (**Checked**).
+offsets and durations of each screen, and name its handler; those that differ between volumes are in
+`src/engines/himorogi/volumes/`. The pictures were compared with those of the originals of Printemps
+and Été (**Checked**).
 
 | Screen                    | Handler      | Pictures                                  |
 | ------------------------- | ------------ | ----------------------------------------- |
@@ -398,6 +433,34 @@ The backlog keeps 250 lines, including those of `3F`. A chosen option is added b
 
 A click, Control or the setting that skips effects ends any fade of a screen. Interface sounds are
 `sys_ok`, `sys_cancel`, `sys_check`, `sys_default` and `sys_title` in `se.iga`.
+
+### Screens of Été
+
+The screens are those of Printemps with other pictures and places. What works differently:
+
+- **Finished volume**: byte 210 of the configuration replaces clear flag 1 for the logos and for the
+  pictures, music and logo of the title. `57` sets it once clear flags 1 to 5 are set. Flag 1 still
+  decides whether the credits can be skipped and which voice samples the settings play.
+- **Title**: a finished volume has a sixth item, which begins `02a_08000.s` as if it were a new game.
+- **Extras**: the title opens them with any of flags 1 to 5. The endings need the same, pictures need
+  flag 2, music flag 1, and comics flags 1 to 10.
+- **Pages of the extras**: the picture of a pressed button replaces the lit one, on every page.
+  Returning to the title takes 1.5 s.
+- **Message window**: a button returns to the choice taken last.
+
+#### Choices taken
+
+When a choice is shown, its state is stored behind those of the choices already taken: position,
+scene, variables, texts, sounds and backlog (`0x1002BE30`). Taking an option keeps it. The button
+restores the latest one and removes it from the list (`0x1002D160`). At the questions before the
+story, in `start.s`, none of the window's buttons react until a choice has been taken.
+
+#### Replays of endings
+
+An ending that has been reached can be chosen from its list. Its script then runs with `scene+432` set:
+`02` is ignored, so the script ends with its `01`, and the buttons to fast-forward, save and load do
+nothing. The end, or the exit screen with pictures of its own, leads back to the list. It appears out
+of black in 1 s, and the music of the title begins again.
 
 ## Audio
 
@@ -459,7 +522,20 @@ clearing what is behind them, so a native save contains remains of longer ones.
 position is the record after the message, or the `1C` record of the choice. The message number, the
 solid colour and the loop flag of channel 1 are not in the file.
 
-From Été the name fields shrink to 128 bytes, so each volume needs its own layout.
+From Été the name fields shrink to 128 bytes, except those of the backlog, so each volume needs its own
+layout. `ETE_SAVE` in `save-data.ts` has the places of Été's (`0x10016C60` of Été). Saves written with
+it load in the original (**Checked**). The block contains more than that of Printemps:
+
+| Offset    | Type      | Content                                                                     |
+| --------- | --------- | --------------------------------------------------------------------------- |
+| `0x00DA8` | s32[10]   | opacity of the sprite areas                                                 |
+| `0x00DD0` | mixed[10] | movements: active, prepared, endless, repeats, angle, both ends, easing     |
+| `0x31514` | u32[2]    | percent of the music and of channel 1                                       |
+| `0x3151C` | u8        | the music loops                                                             |
+| `0x3151D` | u8        | number of choices taken                                                     |
+| `0x31520` | mixed[64] | the choices taken: an array for every field, without movements and backlogs |
+
+A movement that was running starts over when it is loaded.
 
 `save/config.dat` is 68,308 bytes in every volume. For Printemps:
 
@@ -477,6 +553,7 @@ From Été the name fields shrink to 128 bytes, so each volume needs its own lay
 | 207        | u8         | skip movies                                                  |
 | 208        | u8         | skip effects                                                 |
 | 209        | u8         | no shake or flash                                            |
+| 210        | u8         | from Été: the volume is finished                             |
 | 331        | u8[]       | clear flags                                                  |
 | 351        | u8[45][10] | CG flags: 1 as a background, 2 as a sprite                   |
 | 1631       | u8[][4]    | choice options taken                                         |
@@ -490,9 +567,10 @@ From Été the name fields shrink to 128 bytes, so each volume needs its own lay
 About four fifths of Été's non-library `Script.dll` code matches Printemps at instruction
 level. Handler changes that alter behaviour:
 
-- **Été**: `BB` to `BE`; `22` and `25` gain a loop flag; `0C`, `14` and `75` leave
-  independently running tweens alone; `73` uses its own slot; `B6` adds window styles; `00`
-  clears the voice name after a hidden name line; `57` evaluates completion.
+- **Été**: `BB` to `BE`; `22` and `25` gain a loop flag; tweens are independent of messages, and
+  `74`, `75`, `0C` and `1B` treat them differently while fast-forwarding; `73` uses its own slot;
+  `B6` adds a window style; `57` evaluates completion; `B3` has a second sequence; the choices taken
+  are kept; endings can be replayed.
 - **Automne**: `BF` and `C0`. Handlers shared with Été are otherwise equivalent, except for
   the condition in `57`.
 - **Hiver**: investigation; two more voice characters; the loop flag of each sound effect channel is kept;
@@ -515,5 +593,5 @@ Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical
 - The visible meaning of the second scene flag (`scene+459`, `scene+460`).
 - The exact behaviour of easing 0 and the shake styles beside the running game.
 - Hiver's investigation handlers and the notebook, which need their own analysis.
-- The menu and extras screens of Été, Automne and Hiver.
-- Save layouts of Été, Automne and Hiver. No native save was available to check.
+- The menu and extras screens of Automne and Hiver.
+- The save layouts of Automne and Hiver. Automne's block has the size of Été's.

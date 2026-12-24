@@ -93,7 +93,7 @@ export const PLAYERS: readonly PlayerEntry[] = [
     id: 'himorogi',
     title: 'Himorogi',
     engine: 'HIMOROGI',
-    summary: 'FLOWERS -Le volume sur printemps-',
+    summary: 'FLOWERS -Le volume sur printemps-, -Le volume sur été-',
     engineName: 'Himorogi',
     initials: 'HI',
     route: './himorogi.html',

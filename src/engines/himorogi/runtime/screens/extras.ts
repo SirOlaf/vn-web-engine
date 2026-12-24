@@ -1,4 +1,5 @@
 import {pictureIndex} from '../../config.js';
+import type {HimorogiUnlock} from '../../revision.js';
 import type {HimorogiImage} from '../host.js';
 import {
   blit,
@@ -26,34 +27,31 @@ export class ExtrasScreen extends PageScreen {
     context: ScreenContext,
     base: HimorogiImage,
     private readonly parts: HimorogiImage,
+    shown: boolean,
   ) {
     super(context, base, 1000, 1000);
+    if (shown) this.appear();
   }
 
-  static async load(context: ScreenContext): Promise<ExtrasScreen> {
+  /** `shown` skips the fade, for a page that is opened above it. */
+  static async load(context: ScreenContext, shown = false): Promise<ExtrasScreen> {
     const [base, parts] = await screenPictures(
       context.host,
       'view_menu_base.png',
       'view_menu_p.png',
     );
-    return new ExtrasScreen(context, base, parts);
+    return new ExtrasScreen(context, base, parts, shown);
   }
 
   /** 0x1002FA30: some entries have to be earned. */
   private isUnlocked(screen: ScreenName): boolean {
     const {config, revision} = this.context;
-    switch (screen) {
-      case 'music':
-        return config.isCleared(revision.endings.at(-1)!);
-      case 'voices':
-        return revision.pictures.every((row, i) =>
-          row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
-        );
-      case 'comics':
-        return revision.endings.every((flag) => config.isCleared(flag));
-      default:
-        return true;
-    }
+    if (screen === 'voices')
+      return revision.pictures.every((row, i) =>
+        row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
+      );
+    const unlock = (revision.unlocks as Partial<Record<ScreenName, HimorogiUnlock>>)[screen];
+    return !unlock || config.opens(unlock);
   }
 
   protected interact(): ScreenAction | null {

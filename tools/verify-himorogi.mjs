@@ -2,9 +2,11 @@
  * Checks a Himorogi installation without displaying anything: every archive entry is decoded
  * and recognized, every script is parsed, and the scenario is played from start.s to its end
  * in a host without output, taking each choice in turn. Saves are written along the way and
- * restored in another game, as are the saves of the original found in its save folder.
+ * restored in another game, as are the saves of the original found in its save folder. Scripts the
+ * title and the list of endings start by themselves are played last.
  *
  *   npm run verify:himorogi -- "/path/to/game" [options to take, in turn, default 0]
+ *     [clear flags of an earlier playthrough, separated by commas]
  */
 import {openAsBlob} from 'node:fs';
 import {readdir, readFile} from 'node:fs/promises';
@@ -27,7 +29,7 @@ import {
 import {IgaArchive} from '../dist/formats/himorogi/iga.js';
 import {readScriptRecord} from '../dist/formats/himorogi/script.js';
 
-const [root, option = '0'] = process.argv.slice(2);
+const [root, option = '0', clearedFlags = ''] = process.argv.slice(2);
 if (!root) throw new Error('Pass the game folder.');
 const sources = new Map();
 for (const name of await readdir(root, {recursive: true})) {
@@ -90,6 +92,8 @@ async function pictureSize(path) {
 }
 /** A game without output, whose saves stay in `saves`. */
 function createGame(saves, onScript = () => {}) {
+  const config = new HimorogiConfig();
+  for (const flag of clearedFlags.split(',').filter(Boolean)) config.setCleared(Number(flag));
   return new HimorogiGame(
     {
       canvas: {
@@ -119,12 +123,16 @@ function createGame(saves, onScript = () => {}) {
       random: Math.random,
     },
     revision,
-    new HimorogiConfig(),
+    config,
   );
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-/** The middle of the window's button for quick saving. */
-const QUICK_SAVE = [934, 709];
+/** The middle of a button of the message window. */
+const button = (command) => {
+  const {area} = revision.layout.menu.buttons.find((candidate) => candidate.command === command);
+  return [(area[0] + area[2]) >> 1, (area[1] + area[3]) >> 1];
+};
+const QUICK_SAVE = button('quick-save');
 const QUICK_FILE = saveFileName(QUICK_SLOT);
 
 let now = 0;
@@ -136,26 +144,43 @@ async function click(game, point) {
   game.input.clear();
   while (game.snapshot().mode === 'loading') await settle();
 }
-/** Restores a save in a new game and returns the save that game writes. */
-async function reload(bytes) {
+/** Restores a save in a new game, maybe returns to a choice, and returns the save it writes. */
+async function reload(bytes, rewind = false) {
   const written = new Map();
   const game = createGame(written);
   await game.start('scenario');
   // The screens that load saves restore them the same way.
-  await game.restore(decodeSave(bytes).state, 1);
+  await game.restore(decodeSave(bytes, revision.save).state, 1);
   // A choice accepts input from its second frame on.
   advance(game);
   advance(game);
+  if (rewind) {
+    await click(game, button('rewind'));
+    advance(game);
+    advance(game);
+  }
   await click(game, QUICK_SAVE);
   game.dispose();
   return written.get(QUICK_FILE);
+}
+/** Whether a save is at the choice of another one, after returning to it. */
+function returnsTo(save, original) {
+  const [[choice, lines], [expected, all]] = [save, original].map((bytes) => {
+    const {state} = decodeSave(bytes, revision.save);
+    const {windowStyle, windowShown, bgmLoops, levels, history, date, ...kept} = state;
+    const {backlog, sprites, ...choice} = kept;
+    const places = sprites.map((sprite) => ({...sprite, movement: null}));
+    return [JSON.stringify([choice, places]), JSON.stringify(backlog).slice(1)];
+  });
+  // Of a long backlog, the lines dropped since the choice are lost.
+  return choice === expected && all.endsWith(lines);
 }
 
 // Saves of the original: their fields survive being read and written again.
 for (const name of await readdir(join(root, 'save')).catch(() => [])) {
   if (!isSaveFileName(name)) continue;
   const bytes = new Uint8Array(await readFile(join(root, 'save', name)));
-  const save = decodeSave(bytes);
+  const save = decodeSave(bytes, revision.save);
   if (!save) {
     failures++;
     console.log(`${name}: not a save of this volume`);
@@ -164,6 +189,7 @@ for (const name of await readdir(join(root, 'save')).catch(() => [])) {
   const written = encodeSave(
     save.state,
     new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4),
+    revision.save,
   );
   const reloaded = await reload(bytes);
   const same = Buffer.compare(withoutDate(reloaded), withoutDate(written)) === 0;
@@ -173,15 +199,18 @@ for (const name of await readdir(join(root, 'save')).catch(() => [])) {
   );
 }
 function withoutDate(save) {
-  const block = Buffer.from(save.subarray(decodeSave(save).thumbnail.length));
-  block.fill(0, 0x32924);
+  const block = Buffer.from(save.subarray(save.length - revision.save.size));
+  const {date} = revision.save.at;
+  block.fill(0, date, date + 12);
   return block;
 }
 
 const saves = new Map();
 let choices = 0,
   frames = 0,
-  reloads = 0;
+  reloads = 0,
+  rewinds = 0,
+  lastChoice = null;
 const game = createGame(saves, (name) => visited.push(name));
 await game.start('scenario');
 /** The middle of an option. */
@@ -215,6 +244,17 @@ while (!ended() && visited.length < 500) {
           `Save at ${game.snapshot().script}:${game.snapshot().position} is restored differently`,
         );
       }
+      if (newChoice && revision.rewinds) {
+        if (lastChoice) {
+          rewinds++;
+          const back = await reload(saved, true);
+          if (!back || !returnsTo(back, lastChoice)) {
+            failures++;
+            console.log(`The choice before ${game.snapshot().script} is restored differently`);
+          }
+        }
+        lastChoice = saved;
+      }
       saves.clear();
     }
     game.notice.started = null;
@@ -233,8 +273,35 @@ while (!ended() && visited.length < 500) {
 console.log(
   `Played ${visited.length} scripts, ${messages} messages and ${choices} choices in ${frames} frames; ended: ${ended()}.`,
 );
-console.log(`Saved and restored ${reloads} times.`);
+console.log(`Saved and restored ${reloads} times, returned to ${rewinds} choices.`);
 console.log(
   `Last script: ${visited.at(-1)}. Missing resources: ${[...missing].join(', ') || 'none'}.`,
 );
+// Scripts that are played by themselves: the epilogue, and the endings the player has reached.
+let alone = 0;
+for (const [action, script] of [
+  ['new-game', revision.epilogue],
+  ...(revision.layout.endings.replays ?? []).map((name) => ['replay', name]),
+]) {
+  if (!script) continue;
+  const single = createGame(new Map());
+  await single.start('scenario');
+  single.follow({kind: action, script});
+  let steps = 0;
+  do {
+    if (single.snapshot().mode === 'loading') await settle();
+    if (steps % 2) single.input.press('left');
+    advance(single);
+    single.input.release();
+  } while (++steps < 100000 && (steps < 10 || single.snapshot().screen === null));
+  const expected = action === 'replay' ? 'endings' : 'title';
+  const {screen} = single.snapshot();
+  if (screen === expected) alone++;
+  else {
+    failures++;
+    console.log(`${script} ended at ${screen} instead of ${expected}`);
+  }
+  single.dispose();
+}
+if (alone) console.log(`Played ${alone} scripts by themselves.`);
 if (failures || !ended()) process.exitCode = 1;

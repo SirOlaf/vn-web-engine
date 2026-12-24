@@ -1,6 +1,6 @@
 import {PICTURE_VARIANTS, pictureIndex} from '../../config.js';
 import {requirePicture, type HimorogiImage} from '../host.js';
-import {GalleryScreen} from './gallery.js';
+import {exitButtons, GalleryScreen} from './gallery.js';
 import {
   blit,
   hoveredArea,
@@ -65,7 +65,7 @@ export class GraphicsScreen extends GalleryScreen {
     parts: HimorogiImage,
     private thumbnails: Thumbnails,
   ) {
-    super(context, base, parts, {title: [0, 162], close: [120, 162]});
+    super(context, base, parts, exitButtons(162));
     const variants = Array.from({length: PICTURE_VARIANTS}, (_, variant) => variant);
     this.unlocked = this.pictures.map((_, i) =>
       variants.some((variant) => context.config.pictureSeen(pictureIndex(i, variant)) !== 0),

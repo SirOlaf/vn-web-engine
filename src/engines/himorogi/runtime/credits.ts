@@ -14,7 +14,9 @@ interface Stage {
 }
 
 /** The sequence of 0x10013D00: pages fade over a background, which changes behind white. */
-function timeline({pages, pagesPerBackground, backgrounds}: HimorogiCredits): Stage[] {
+function timeline(credits: HimorogiCredits): Stage[] {
+  const {pages, pagesPerBackground, appear, fade, hold, change, lastHold} = credits;
+  const backgrounds = credits.backgrounds.length;
   const stages: Stage[] = [];
   for (let page = 0; page < pages; page++) {
     const background = Math.min(backgrounds - 1, Math.floor(page / pagesPerBackground));
@@ -24,24 +26,24 @@ function timeline({pages, pagesPerBackground, backgrounds}: HimorogiCredits): St
       pageAlpha: readonly [number, number],
       whiteAlpha: readonly [number, number] = [0, 0],
     ): void => void stages.push({duration, background, page, pageAlpha, whiteAlpha});
-    if (page === background * pagesPerBackground) add(2500, [0, 0], [255, 0]);
-    add(1200, [0, 255]);
+    if (page === background * pagesPerBackground) add(appear, [0, 0], [255, 0]);
+    add(fade, [0, 255]);
     if (last) {
-      add(10000, [255, 255]);
+      add(lastHold, [255, 255]);
       add(5000, [255, 255], [0, 255]);
       break;
     }
-    add(6000, [255, 255]);
-    add(1200, [255, 0]);
+    add(hold, [255, 255]);
+    add(fade, [255, 0]);
     if (page + 1 === (background + 1) * pagesPerBackground && background < backgrounds - 1)
-      add(2000, [0, 0], [0, 255]);
+      add(change, [0, 0], [0, 255]);
   }
   return stages;
 }
 
 const number = (value: number): string => `${value}`.padStart(2, '0');
 
-/** The credits of mode 39 (0x10013BA0). */
+/** The credits of modes 39 and 41 (0x10013BA0). */
 export class CreditsScreen {
   private readonly stages: readonly Stage[];
   private stage = 0;
@@ -58,11 +60,12 @@ export class CreditsScreen {
   }
 
   static async load(host: HimorogiHost, credits: HimorogiCredits): Promise<CreditsScreen> {
-    const load = (count: number, path: (index: number) => string) =>
-      Promise.all(Array.from({length: count}, (_, i) => loadPicture(host, path(i + 1))));
+    const load = (names: readonly string[]) =>
+      Promise.all(names.map((name) => loadPicture(host, `system/${name}`)));
+    const {pages: count, pageSuffix} = credits;
     const [backgrounds, pages] = await Promise.all([
-      load(credits.backgrounds, (i) => `system/creditbase${number(i)}.bmp`),
-      load(credits.pages, (i) => `system/credit${number(i)}.png`),
+      load(credits.backgrounds.map((name) => `${name}.bmp`)),
+      load(Array.from({length: count}, (_, i) => `credit${number(i + 1)}${pageSuffix}.png`)),
     ]);
     return new CreditsScreen(host, credits, backgrounds, pages);
   }

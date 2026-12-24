@@ -8,7 +8,8 @@ opcodes, modes, layouts and the differences between volumes.
 
 - `installation-markers.ts`, `revision.ts`, `files.ts`: recognizing an installation, selecting the
   engine revision by the SHA-256 of `plugin/Script.dll`, and reading resources from `.iga` archives.
-- `save-data.ts`: `save/savedataNN.dat` in its native layout, including the thumbnail.
+- `volumes/`: the data of every volume: its files, layouts and the ways its engine differs.
+- `save-data.ts`: `save/savedataNN.dat` in the native layout of every volume, including the thumbnail.
 - `config.ts`: `save/config.dat` in its native layout. It holds settings, read messages, seen
   pictures and movies, taken choices and cleared routes.
 - `runtime/`: the game without any browser dependency. `game.ts` executes one script record per
@@ -24,21 +25,22 @@ The archive and script readers are in `src/formats/himorogi/`.
 
 ## State
 
-_Printemps_ is complete: the logos and the title, the scenario with its music, voices, movie, credits
+_Printemps_ and _Été_ are complete: the logos and the title, the scenario with its music, voices, movie, credits
 and choices, saving and loading with the quick save, the backlog, the settings with the volumes of the
-characters, the exit menu, and the extras with pictures, music, voices, comics and endings.
+characters, the exit menu, and the extras with pictures, music, voices, comics and endings. _Été_ also has the button
+that returns to earlier choices, replays of its endings and its second credits.
 
 Saves and `config.dat` can be imported and exported, and are interchangeable with the original in both
 directions.
 
 Not implemented:
 
-- _Été_, _Automne_ and _Hiver_. Their revisions are recognized and refused with a message. An opcode
-  that _Printemps_ does not use stops the game and names its position.
+- _Automne_ and _Hiver_. Their revisions are recognized and refused with a message. An opcode that no
+  supported volume uses stops the game and names its position.
 
 To add a screen, map its mode in `Script.dll` first, extend the documentation, and give it a class
-like `ChoiceScreen` that `game.ts` updates and draws. To add a volume, add its revision data and the
-opcodes its scripts use; differences belong in `HimorogiRevision`.
+like `ChoiceScreen` that `game.ts` updates and draws. To add a volume, add its data to `volumes/` and
+the opcodes its scripts use; differences belong in `HimorogiRevision`.
 
 ## Differences from the original
 
@@ -52,6 +54,11 @@ opcodes its scripts use; differences belong in `HimorogiRevision`.
   from before loading, which marks a wrong message as read and can show a wrong colour; here they are
   taken from the script before the saved position. A sound of the second channel that does not loop is
   not started again.
+- A save of _Été_ does not hold the backlogs of the choices taken. After loading, returning to a choice
+  empties the backlog in the original and removes the speaker's name from the window; here the backlog
+  is cut where the choice was. The music returns with its full volume.
+- In _Été_, a fast-forward that passes a movement moves all other sprites to the left edge until the
+  next scene. Here they keep their places.
 - Thumbnails are averaged. The original picks single pixels.
 - The setting that moves the pointer is kept but has no effect, as a page cannot move it.
 - The aspect ratio setting is the stretch option of the player page, which the browser keeps for all
@@ -69,4 +76,6 @@ opcodes its scripts use; differences belong in `HimorogiRevision`.
 `npm run verify:himorogi -- "/path/to/game"` decodes every archive, parses every script and plays the
 scenario to its end without output. Along the way it saves, restores each save in another game and
 compares what that game saves, and does the same with the saves in the installation. An optional second
-argument selects the option to take in every choice, or one after the other for a number like `0120`. `tests/himorogi.test.mjs` covers the systems with synthetic scripts.
+argument selects the option to take in every choice, or one after the other for a number like `0120`. A
+third one lists clear flags of an earlier playthrough, like `1,2`. In volumes with such scripts, it also
+returns to every choice taken, and plays the epilogue and the replays of the endings. `tests/himorogi.test.mjs` covers the systems with synthetic scripts.

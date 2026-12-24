@@ -39,3 +39,29 @@ export class ScriptSound {
     this.sound.setVolume(fade?.out ? volume - faded : faded);
   }
 }
+
+/** A percentage of the player's volume that a script ramps down and up again. */
+export class VolumeLevel {
+  percent = 100;
+  private ramp: {from: number; to: number; started: number; duration: number} | null = null;
+
+  set(percent: number): void {
+    this.percent = percent;
+    this.ramp = null;
+  }
+  rampTo(to: number, now: number, duration: number): void {
+    this.ramp = {from: this.percent, to, started: now, duration: Math.max(1, duration)};
+  }
+  /** Returns true while the percentage changes. */
+  update(now: number): boolean {
+    if (!this.ramp) return false;
+    const {from, to, started, duration} = this.ramp;
+    const progress = Math.min(1, (now - started) / duration);
+    this.percent = from + Math.trunc((to - from) * progress);
+    if (progress === 1) this.ramp = null;
+    return true;
+  }
+  of(volume: number): number {
+    return Math.trunc((volume * this.percent) / 100);
+  }
+}

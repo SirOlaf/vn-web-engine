@@ -30,7 +30,7 @@ export class ComicsScreen extends GalleryScreen {
   private hoveredPanel = -1;
 
   private constructor(context: ScreenContext, base: HimorogiImage, parts: HimorogiImage) {
-    super(context, base, parts, {title: [104, 160], close: [224, 160]});
+    super(context, base, parts, context.revision.layout.comics);
   }
   static async load(context: ScreenContext): Promise<ComicsScreen> {
     const [base, parts] = await screenPictures(

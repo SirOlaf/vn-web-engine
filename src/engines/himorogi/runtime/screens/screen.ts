@@ -25,7 +25,12 @@ export type ScreenAction =
   | {readonly kind: 'open'; readonly screen: ScreenName}
   /** Crossfades to the title: to its menu, or to its opening with the music from the start. */
   | {readonly kind: 'title'; readonly opening: boolean; readonly duration: number}
-  | {readonly kind: 'new-game'}
+  /** Begins a scenario, with its first script unless another one is named. */
+  | {readonly kind: 'new-game'; readonly script?: string}
+  /** Plays a script by itself, and then shows the endings again. */
+  | {readonly kind: 'replay'; readonly script: string}
+  /** Ends a replay in front of black. */
+  | {readonly kind: 'endings'}
   /**
    * Restores a save below this screen, which then fades out by itself, or crossfades to it and
    * removes the screen.
@@ -89,10 +94,10 @@ export function screenPictures<const Names extends readonly string[]>(
   return pictures as Promise<{-readonly [K in keyof Names]: HimorogiImage}>;
 }
 
-/** Track of the title, which changes once a route is cleared. */
+/** Track of the title, which changes once the volume is finished. */
 export function titleTrack({config, revision}: Pick<ScreenContext, 'config' | 'revision'>): string {
   const {cleared, first} = revision.titleMusic;
-  return config.routeCleared ? cleared : first;
+  return config.hasFinished(revision) ? cleared : first;
 }
 
 /** Draws part of a picture in its own size. */
@@ -193,8 +198,17 @@ export abstract class PageScreen implements Screen {
     this.phase = 'close';
     this.stage = new Stage(this.context, this.fadeOut);
   }
+  /** Is there at once, without fading in. */
+  protected appear(): void {
+    this.phase = 'active';
+    this.alpha = 255;
+  }
   protected get flashing(): boolean {
     return this.phase === 'flash';
+  }
+  /** The player has left the page, which may still be visible. */
+  protected get leaving(): boolean {
+    return this.phase === 'flash' || this.phase === 'close';
   }
   /** What is below the page is visible. */
   get fading(): boolean {
@@ -215,7 +229,10 @@ export abstract class PageScreen implements Screen {
         const done = this.stage.update(now);
         this.flashAlpha = flash(this.stage.progress);
         if (!done) return null;
-        if (this.destination === 'title') return {kind: 'title', opening: false, duration: 1000};
+        if (this.destination === 'title') {
+          const duration = this.context.revision.layout.returnToTitle;
+          return {kind: 'title', opening: false, duration};
+        }
         this.fadeAway();
         return null;
       }

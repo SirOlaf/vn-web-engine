@@ -1,4 +1,5 @@
 import type {HimorogiImage} from '../host.js';
+import type {PictureArea} from '../../revision.js';
 import {blit, PageScreen, type Rect, type ScreenContext} from './screen.js';
 
 const TITLE_AREA: Rect = [1041, 650, 1158, 685],
@@ -6,10 +7,15 @@ const TITLE_AREA: Rect = [1041, 650, 1158, 685],
 
 /** Where a page of the extras keeps the pictures of its two buttons. */
 export interface GalleryButtons {
-  /** "Return to the title", lit and pressed, 36 pixels apart. */
-  readonly title: readonly [number, number];
-  readonly close: readonly [number, number];
+  /** "Return to the title", lit. The pressed picture is 36 pixels below. */
+  readonly title: PictureArea;
+  readonly close: PictureArea;
 }
+/** Both buttons in the place and size most pages have them. */
+export const exitButtons = (y: number): GalleryButtons => ({
+  title: [0, y, 117, 35],
+  close: [120, y, 37, 35],
+});
 
 /** A page of the extras: it returns to their menu, or straight to the title. */
 export abstract class GalleryScreen extends PageScreen {
@@ -20,7 +26,7 @@ export abstract class GalleryScreen extends PageScreen {
     base: HimorogiImage,
     protected readonly parts: HimorogiImage,
     private readonly buttons: GalleryButtons,
-    /** The voices and the endings have pictures of pressed buttons but do not show them. */
+    /** Where pressed buttons light up over the lit ones, two pages do not show them. */
     private readonly showsPressed = true,
   ) {
     super(context, base, 1500, 1500);
@@ -49,11 +55,11 @@ export abstract class GalleryScreen extends PageScreen {
   protected drawExit(): void {
     const {context, parts, hoveredExit} = this;
     if (!hoveredExit) return;
-    const [x, y] = this.buttons[hoveredExit];
+    const [x, y, width, height] = this.buttons[hoveredExit];
     const area = hoveredExit === 'title' ? TITLE_AREA : CLOSE_AREA;
-    const width = hoveredExit === 'title' ? 117 : 37;
-    blit(context, parts, area, width, 35, x, y, this.alpha);
-    if (this.flashing && this.showsPressed)
-      blit(context, parts, area, width, 35, x, y + 36, this.flashAlpha);
+    const replaced = context.revision.layout.pressedExits === 'instead';
+    if (!replaced || !this.leaving) blit(context, parts, area, width, height, x, y, this.alpha);
+    if (this.flashing && (replaced || this.showsPressed))
+      blit(context, parts, area, width, height, x, y + 36, this.flashAlpha);
   }
 }
