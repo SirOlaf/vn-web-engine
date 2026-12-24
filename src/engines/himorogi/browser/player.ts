@@ -1,0 +1,380 @@
+import {BrowserAudioTransport, type AudioVoice} from '../../../audio/transport.js';
+import {decodeVorbis} from '../../../audio/vorbis-decoder.js';
+import {workerSourceOf} from '../../../core/worker-source.js';
+import {objectFitPlacement} from '../../../graphics/object-fit.js';
+import {TouchMouse, type TouchMousePoint} from '../../../input/touch-mouse.js';
+import {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
+import type {YuvFrame} from '../../../video/frame.js';
+import {YuvRenderer} from '../../../video/renderer.js';
+import {StreamMovieVoice} from '../../../video/stream-voice.js';
+import type {HimorogiConfig} from '../config.js';
+import type {HimorogiFiles} from '../files.js';
+import type {HimorogiRevision} from '../revision.js';
+import {FRAME_RATE, HimorogiGame} from '../runtime/game.js';
+import type {HimorogiHost, HimorogiImage, HimorogiSound} from '../runtime/host.js';
+import {BrowserCanvas, BrowserPicture, BrowserTextLayer} from './canvas.js';
+
+const WIDTH = 1280,
+  HEIGHT = 720;
+const FRAME_MS = 1000 / FRAME_RATE;
+/** Decoded pictures kept for reuse; a full scene uses up to a dozen. */
+const PICTURE_CACHE = 48;
+const FACE = 'ＭＳ 明朝';
+
+export interface HimorogiBrowserPlayerOptions {
+  readonly files: HimorogiFiles;
+  readonly revision: HimorogiRevision;
+  readonly config: HimorogiConfig;
+  readonly document: Document;
+  saveConfig(bytes: Uint8Array): void;
+  /** Tells the player about something without stopping the game. */
+  notice(message: string): void;
+  diagnostic(message: string): void;
+  /** The scenario ended (`error` unset) or the game stopped with an error. */
+  exit(error?: unknown): void;
+}
+
+/** Browser panel for a Himorogi game: canvas, movie layer, input and Web Audio output. */
+export class HimorogiBrowserPlayer {
+  readonly panel: HTMLElement;
+  readonly game: HimorogiGame;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly movieCanvas: HTMLCanvasElement;
+  private readonly context = new AudioContext();
+  private readonly audio: BrowserAudioTransport;
+  private readonly soundPaths: string[] = [];
+  private readonly pictures = new Map<string, Promise<HimorogiImage | null>>();
+  private readonly abort = new AbortController();
+  private readonly touch = new TouchMouse();
+  private touchButtons = 0;
+  private touchTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTouch = -Infinity;
+  private movieRenderer: YuvRenderer | null = null;
+  private skipMovie: (() => void) | null = null;
+  private animation = 0;
+  private clock = 0;
+  private started = false;
+
+  constructor(private readonly options: HimorogiBrowserPlayerOptions) {
+    const {document} = options;
+    this.panel = document.createElement('section');
+    this.panel.className = 'live-player';
+    this.panel.style.position = 'relative';
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = WIDTH;
+    this.canvas.height = HEIGHT;
+    this.canvas.tabIndex = 0;
+    this.canvas.setAttribute('aria-label', `${options.revision.title} game screen`);
+    this.canvas.style.cssText = 'touch-action:none;user-select:none;-webkit-touch-callout:none';
+    this.movieCanvas = document.createElement('canvas');
+    this.movieCanvas.setAttribute('aria-label', 'Movie');
+    this.movieCanvas.style.cssText = 'display:none;pointer-events:none';
+    this.panel.append(this.canvas, this.movieCanvas);
+    this.audio = new BrowserAudioTransport(async (_, id) => {
+      const path = this.soundPaths[id]!;
+      const bytes = await options.files.read(path);
+      if (!bytes) throw new Error(`Missing sound ${path}`);
+      const {sampleRate, planes, frames} = await decodeVorbis(bytes);
+      return {sampleRate, channels: [...planes], sampleCount: frames};
+    }, this.context);
+    this.game = new HimorogiGame(this.host(), options.revision, options.config);
+    this.bindInput();
+  }
+
+  /** Call from the Play button handler so audio starts inside the user gesture. */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    void this.audio.unlock().catch(() => {});
+    this.canvas.focus({preventScroll: true});
+    this.game.start().then(
+      () => {
+        this.clock = performance.now();
+        this.animate();
+      },
+      (error: unknown) => this.stop(error),
+    );
+  }
+
+  private animate(): void {
+    if (this.abort.signal.aborted) return;
+    this.animation = requestAnimationFrame(() => this.animate());
+    const now = performance.now();
+    // A tab that was hidden continues where it stopped.
+    if (now - this.clock > 250) this.clock = now - FRAME_MS;
+    let advanced = false;
+    try {
+      while (this.clock + FRAME_MS <= now) {
+        this.clock += FRAME_MS;
+        this.game.frame(this.clock);
+        advanced = true;
+      }
+      if (advanced && !this.abort.signal.aborted) this.game.draw();
+    } catch (error) {
+      this.stop(error);
+    }
+  }
+  private stop(error?: unknown): void {
+    cancelAnimationFrame(this.animation);
+    this.options.exit(error);
+  }
+
+  private host(): HimorogiHost {
+    const {document, files} = this.options;
+    const rasterizer = new CanvasGlyphRasterizer(document, [FACE]);
+    return {
+      canvas: new BrowserCanvas(this.canvas),
+      loadImage: (path) => this.picture(path),
+      prefetchImage: (path) => void this.picture(path).catch(() => undefined),
+      readScript: (name) => files.read(`script/${name}`),
+      createTextLayer: (width, height) => new BrowserTextLayer(document, rasterizer, width, height),
+      playSound: (path, loop, volume) => this.playSound(path, loop, volume),
+      playMovie: (path, skippable) => this.playMovie(path, skippable),
+      saveConfig: (bytes) => this.options.saveConfig(bytes),
+      unavailable: (command) =>
+        this.options.notice(`The ${command.replace('-', ' ')} screen is not available yet.`),
+      diagnostic: (message) => this.options.diagnostic(message),
+      ended: () => this.stop(),
+      random: () => Math.random(),
+    };
+  }
+
+  private picture(path: string): Promise<HimorogiImage | null> {
+    const key = path.toLowerCase();
+    let picture = this.pictures.get(key);
+    // Reinserting keeps the most recently used pictures last.
+    if (picture) this.pictures.delete(key);
+    else {
+      picture = this.decode(key);
+      picture.catch(() => this.pictures.delete(key));
+    }
+    this.pictures.set(key, picture);
+    for (const oldest of this.pictures.keys()) {
+      if (this.pictures.size <= PICTURE_CACHE) break;
+      this.pictures.delete(oldest);
+    }
+    return picture;
+  }
+  private async decode(path: string): Promise<HimorogiImage | null> {
+    const bytes = await this.options.files.read(path);
+    if (!bytes) return null;
+    const type = path.endsWith('.png') ? 'image/png' : 'image/bmp';
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], {type}), {
+      colorSpaceConversion: 'none',
+    });
+    return new BrowserPicture(bitmap);
+  }
+
+  private playSound(path: string, loop: boolean, volume: number): HimorogiSound {
+    let voice: AudioVoice | null = null;
+    let stopped = false,
+      failed = false;
+    this.audio.prepare(0, this.soundPaths.push(path) - 1, loop).then(
+      (prepared) => {
+        if (stopped) return prepared.dispose();
+        voice = prepared;
+        voice.volume(volume / 100);
+        voice.pause(false);
+      },
+      (error: unknown) => {
+        failed = true;
+        if (!stopped) this.options.diagnostic(error instanceof Error ? error.message : `${error}`);
+      },
+    );
+    return {
+      setVolume: (value) => {
+        volume = value;
+        voice?.volume(value / 100);
+      },
+      ended: () => stopped || failed || (voice?.ended() ?? false),
+      stop: () => {
+        stopped = true;
+        voice?.dispose();
+        voice = null;
+      },
+    };
+  }
+
+  /** Plays a movie above the game until it ends or the right button skips it. */
+  private async playMovie(path: string, skippable: boolean): Promise<void> {
+    const source = await this.options.files.open(path);
+    if (!source) return this.options.diagnostic(`Missing movie ${path}`);
+    const voice = new StreamMovieVoice(this.context, await workerSourceOf(source));
+    try {
+      voice.pause(false);
+      await new Promise<void>((resolve, reject) => {
+        let shown: YuvFrame | undefined;
+        const finish = (): void => {
+          clearInterval(timer);
+          this.skipMovie = null;
+          resolve();
+        };
+        const timer = setInterval(() => {
+          try {
+            if (this.abort.signal.aborted) return finish();
+            const snapshot = voice.snapshot();
+            const info = voice.metadata;
+            if (info && snapshot.frame && snapshot.frame !== shown) {
+              shown = snapshot.frame;
+              if (this.movieCanvas.width !== info.width) this.movieCanvas.width = info.width;
+              if (this.movieCanvas.height !== info.height) this.movieCanvas.height = info.height;
+              this.movieRenderer ??= new YuvRenderer(this.movieCanvas);
+              this.movieRenderer.draw(snapshot.frame);
+              this.movieCanvas.style.display = '';
+            }
+            if (snapshot.status === 6) finish();
+          } catch (error) {
+            clearInterval(timer);
+            this.skipMovie = null;
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        }, 16);
+        if (skippable) this.skipMovie = finish;
+      });
+    } catch (error) {
+      this.options.diagnostic(`Movie ${path}: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      voice.dispose();
+      this.movieCanvas.style.display = 'none';
+    }
+  }
+
+  private point(event: MouseEvent): {x: number; y: number} {
+    const {canvas} = this;
+    const rect = canvas.getBoundingClientRect();
+    const fit = objectFitPlacement(canvas, rect, canvas.width, canvas.height);
+    return {
+      x: Math.floor((event.clientX - rect.left - fit.offsetX) / (fit.scaleX || 1)),
+      y: Math.floor((event.clientY - rect.top - fit.offsetY) / (fit.scaleY || 1)),
+    };
+  }
+  private press(button: 'left' | 'right'): void {
+    if (button === 'right' && this.skipMovie) this.skipMovie();
+    else this.game.input.press(button);
+  }
+
+  private drainTouch(): void {
+    this.lastTouch = performance.now();
+    const {input} = this.game;
+    // Sampling repeats the last frame once the queue is empty.
+    for (let i = 0; i < 16; i++) {
+      const {x, y, buttons, pressedButtons} = this.touch.sample();
+      if (!pressedButtons && buttons === this.touchButtons && x === input.x && y === input.y) break;
+      input.move(x, y);
+      if (pressedButtons & 1) this.press('left');
+      if (pressedButtons & 2) this.press('right');
+      if (this.touchButtons && !buttons) input.release();
+      this.touchButtons = buttons;
+    }
+    if (this.touch.active && !this.touchTimer)
+      this.touchTimer = setTimeout(() => {
+        this.touchTimer = null;
+        this.drainTouch();
+      }, 100);
+  }
+
+  private bindInput(): void {
+    const {signal} = this.abort;
+    const {canvas} = this;
+    const {input} = this.game;
+    const touchPoint = (event: PointerEvent): TouchMousePoint => {
+      const {x, y} = this.point(event);
+      return {x, y, inside: x >= 0 && y >= 0 && x < WIDTH && y < HEIGHT};
+    };
+    const client = (event: PointerEvent) => ({x: event.clientX, y: event.clientY});
+    canvas.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.pointerType === 'touch') {
+          this.touch.move(event.pointerId, touchPoint(event), client(event));
+          return this.drainTouch();
+        }
+        const {x, y} = this.point(event);
+        input.move(x, y);
+      },
+      {signal},
+    );
+    canvas.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.pointerType === 'touch') {
+          if (!this.touch.down(event.pointerId, event.isPrimary, touchPoint(event), client(event)))
+            return;
+          event.preventDefault();
+          return this.drainTouch();
+        }
+        const {x, y} = this.point(event);
+        input.move(x, y);
+        canvas.focus({preventScroll: true});
+        if (event.button === 0) this.press('left');
+        else if (event.button === 2) this.press('right');
+      },
+      {signal},
+    );
+    canvas.addEventListener(
+      'pointerup',
+      (event) => {
+        if (event.pointerType === 'touch') {
+          this.touch.up(event.pointerId, touchPoint(event), client(event));
+          return this.drainTouch();
+        }
+        input.release();
+      },
+      {signal},
+    );
+    canvas.addEventListener(
+      'pointercancel',
+      (event) => {
+        if (event.pointerType !== 'touch') return input.release();
+        this.touch.cancel(event.pointerId);
+        this.drainTouch();
+      },
+      {signal},
+    );
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault(), {signal});
+    canvas.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        if (event.deltaY) input.scroll(event.deltaY < 0 ? 1 : -1);
+      },
+      {signal, passive: false},
+    );
+    canvas.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Control') input.holdControl();
+        else if (event.key === 'Enter') {
+          event.preventDefault();
+          if (!event.repeat) this.press('left');
+        } else if (event.key === ' ') {
+          event.preventDefault();
+          // Space is the right button while a message is shown (0x1000BF20).
+          if (!event.repeat && this.game.snapshot().mode === 'message') this.press('right');
+        } else if (event.key === 'Escape' && this.skipMovie) this.skipMovie();
+      },
+      {signal},
+    );
+    canvas.addEventListener(
+      'keyup',
+      (event) => {
+        if (event.key === 'Control') input.releaseControl();
+        else if (event.key === 'Enter' || event.key === ' ') input.release();
+      },
+      {signal},
+    );
+    canvas.addEventListener('blur', () => input.releaseControl(), {signal});
+  }
+
+  dispose(): void {
+    if (this.abort.signal.aborted) return;
+    this.abort.abort();
+    cancelAnimationFrame(this.animation);
+    if (this.touchTimer) clearTimeout(this.touchTimer);
+    this.touch.clear();
+    this.skipMovie?.();
+    this.game.dispose();
+    this.movieRenderer?.dispose();
+    this.audio.dispose();
+  }
+}

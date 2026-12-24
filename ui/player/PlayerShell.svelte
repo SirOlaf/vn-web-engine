@@ -20,8 +20,8 @@
     title?: string;
     /** The game display the runtime draws into. */
     surface: Snippet;
-    /** What DOM text does in this player. */
-    textHelp: Snippet;
+    /** What DOM text does in this player; omitted when the player does not support it. */
+    textHelp?: Snippet;
     saveFiles: Snippet;
     /** Further sidebar sections of the player. */
     options?: Snippet;

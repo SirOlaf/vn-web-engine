@@ -3,10 +3,11 @@ import type {InstallationRecognizer} from '../../src/platform/installation-detec
 import {isBurikoInstallation} from '../../src/engines/buriko/installation-markers.js';
 import {isMagesInstallation} from '../../src/engines/mages/installation-markers.js';
 import {isRScriptInstallation} from '../../src/engines/rscript/installation-markers.js';
+import {isHimorogiInstallation} from '../../src/engines/himorogi/installation-markers.js';
 import {isArtemisInstallation} from '../../src/engines/artemis/installation-markers.js';
 
 /** Players the library offers: an engine for all of its titles, or one title. */
-export type PlayerId = 'buriko' | 'chaos-head-noah' | 'rscript' | 'artemis';
+export type PlayerId = 'buriko' | 'chaos-head-noah' | 'rscript' | 'artemis' | 'himorogi';
 
 export interface PlayerEntry {
   readonly id: PlayerId;
@@ -87,6 +88,20 @@ export const PLAYERS: readonly PlayerEntry[] = [
     installationFiles: 'game archives',
     recognize: isArtemisInstallation,
     saveFiles: () => import('./artemis/SaveFiles.svelte'),
+  },
+  {
+    id: 'himorogi',
+    title: 'Himorogi',
+    engine: 'HIMOROGI',
+    summary: 'FLOWERS -Le volume sur printemps-',
+    engineName: 'Himorogi',
+    initials: 'HI',
+    route: './himorogi.html',
+    explorerRoute: null,
+    installationKey: 'himorogi',
+    installationFiles: 'game archives',
+    recognize: isHimorogiInstallation,
+    saveFiles: () => import('./himorogi/SaveFiles.svelte'),
   },
 ];
 

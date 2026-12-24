@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {BlobSource} from '../dist/core/source.js';
+import {ByteView} from '../dist/core/binary.js';
+import {HimorogiConfig, CONFIG_SIZE} from '../dist/engines/himorogi/config.js';
+import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
+import {SpriteTween} from '../dist/engines/himorogi/runtime/tween.js';
+import {IgaArchive} from '../dist/formats/himorogi/iga.js';
+import {readScriptRecord} from '../dist/formats/himorogi/script.js';
+import {encodeCp932} from '../dist/text/cp932.js';
+
+const ascii = (text) => [...text].map((c) => c.charCodeAt(0));
+const u16 = (value) => [value & 0xff, (value >> 8) & 0xff];
+const u32 = (value) => [...u16(value & 0xffff), ...u16(value >>> 16)];
+const jis = (text) => [...encodeCp932(text)];
+
+/** The final byte holds a stop bit and seven bits; earlier bytes hold seven bits and a zero. */
+function varint(value) {
+  const bytes = [((value & 0x7f) << 1) | 1];
+  for (let rest = value >>> 7; rest; rest >>>= 7) bytes.unshift((rest & 0x7f) << 1);
+  return bytes;
+}
+
+function archive(files, complemented = false) {
+  const names = [],
+    table = [],
+    data = [];
+  for (const [name, bytes] of files) {
+    table.push(...varint(names.length), ...varint(data.length), ...varint(bytes.length));
+    names.push(...ascii(name));
+    data.push(...bytes.map((byte, i) => byte ^ ((i + 2) & 0xff) ^ (complemented ? 0xff : 0)));
+  }
+  const encodedNames = names.flatMap(varint);
+  return new BlobSource(
+    new Blob([
+      new Uint8Array([
+        ...ascii('IGA0'),
+        ...new Array(12).fill(0),
+        ...varint(table.length),
+        ...table,
+        ...varint(encodedNames.length),
+        ...encodedNames,
+        ...data,
+      ]),
+    ]),
+  );
+}
+
+test('IGA archives decode names, contents and ranges', async () => {
+  const long = Array.from({length: 700}, (_, i) => i & 0xff);
+  const opened = await IgaArchive.open(
+    archive([
+      ['a.bmp', [1, 2, 3]],
+      ['Voice.ogg', long],
+    ]),
+  );
+  assert.deepEqual(
+    opened.entries.map((entry) => entry.name),
+    ['a.bmp', 'Voice.ogg'],
+  );
+  assert.deepEqual([...(await opened.read(opened.find('A.BMP')))], [1, 2, 3]);
+  const source = opened.open(opened.find('voice.ogg'));
+  assert.deepEqual([...(await source.read(300, 5))], long.slice(300, 305));
+  assert.equal(opened.find('missing.ogg'), null);
+  const scripts = await IgaArchive.open(archive([['start.s', [9, 8]]], true), true);
+  assert.deepEqual([...(await scripts.read(scripts.find('start.s')))], [9, 8]);
+  await assert.rejects(IgaArchive.open(new BlobSource(new Blob(['no archive here']))));
+});
+
+const op = {
+  message: (text) => [0x00, 4, 0, jis(text).length, ...jis(text)],
+  end: () => [0x01, 4, 0, 0],
+  set: (index, value) => [0x04, 8, ...u16(index), ...u32(value)],
+  ifEqual: (index, value, target) => [6, 16, 0, 0, ...u32(index), ...u32(value), ...u32(target)],
+  number: (value) => [0x0c, 8, 0, 0, ...u32(value)],
+  wait: (ms) => [0x0e, 8, 0, 0, ...u32(ms)],
+  background: (name) => [0x0f, 4, 1, name.length, ...ascii(name)],
+  scene: (ms) => [0x14, 8, 0, 0, ...u32(ms)],
+  choice: (id) => [0x1b, 4, id, 0],
+  options: () => [0x1c, 4, 0, 0],
+  option: (text, target) => [0x1d, 8, ...u16(jis(text).length), ...u32(target), ...jis(text)],
+};
+
+test('script records carry their operands and strings', () => {
+  const script = new Uint8Array([
+    ...op.number(7),
+    ...op.option('はい', 0x1234),
+    0x2d,
+    12,
+    1,
+    0,
+    ...u32(2000),
+    2,
+    0,
+    0,
+    0,
+    ...ascii('se'),
+    0x51,
+    5,
+    0,
+    0,
+    0,
+  ]);
+  const records = [];
+  for (let at = 0; at < script.length;) {
+    const record = readScriptRecord(script, at);
+    records.push([record.opcode, record.text.length]);
+    at = record.next;
+  }
+  assert.deepEqual(records, [
+    [0x0c, 0],
+    [0x1d, 4],
+    [0x2d, 2],
+    [0x51, 0],
+  ]);
+  assert.throws(() => readScriptRecord(script.subarray(0, 5), 0), RangeError);
+});
+
+const lines = (glyphs) => {
+  const rows = new Map();
+  for (const {text, x, y} of glyphs)
+    rows.set(y, `${rows.get(y) ?? ''}${x === 0 ? '|' : ''}${text}`);
+  return [...rows.values()];
+};
+
+test('messages break after 22 characters and hang closing punctuation', () => {
+  const plain = new MessageLayout(encodeCp932('あ'.repeat(30)), false).rest();
+  assert.deepEqual(
+    lines(plain).map((line) => line.length - 1),
+    [22, 8],
+  );
+  assert.equal(plain[22].y, 42);
+  const hanging = new MessageLayout(encodeCp932(`${'あ'.repeat(22)}。い`), false).rest();
+  assert.deepEqual(lines(hanging), [`|${'あ'.repeat(22)}。`, '|い']);
+  const forced = new MessageLayout(encodeCp932('あ＄い'), false).rest();
+  assert.deepEqual(lines(forced), ['|あ', '|い']);
+});
+
+test('ruby is centred over its base text and does not advance the line', () => {
+  const placed = new MessageLayout(encodeCp932('<漢字<かんじ>だ'), false).rest();
+  const ruby = placed.filter(({size}) => size === 12);
+  assert.deepEqual(
+    ruby.map(({text, x, y}) => [text, x, y]),
+    [
+      ['か', 8, -12],
+      ['ん', 20, -12],
+      ['じ', 32, -12],
+    ],
+  );
+  assert.deepEqual(
+    placed.filter(({size}) => size === 26).map(({text, x}) => [text, x]),
+    [
+      ['漢', 0],
+      ['字', 26],
+      ['だ', 52],
+    ],
+  );
+});
+
+test('vertical pages write columns from right to left', () => {
+  const placed = new MessageLayout(encodeCp932('あ'.repeat(23)), true, 1200, 0).rest();
+  assert.deepEqual([placed[1].x, placed[1].y], [1200, 24]);
+  assert.deepEqual([placed[22].x, placed[22].y], [1158, 0]);
+});
+
+test('sprite tweens ease position and fade linearly', () => {
+  const start = new ByteView(
+    new Uint8Array([
+      0x72,
+      20,
+      0,
+      0,
+      ...u16(100),
+      ...u16(0),
+      ...u16(100),
+      ...u16(100),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(90),
+    ]),
+    {littleEndian: true},
+  );
+  const end = new ByteView(
+    new Uint8Array([
+      0x73,
+      20,
+      0,
+      1,
+      ...u16(300),
+      ...u16(0),
+      ...u16(100),
+      ...u16(100),
+      ...u32(200),
+      ...u32(1000),
+    ]),
+    {littleEndian: true},
+  );
+  const tween = new SpriteTween();
+  tween.setStart(start, 40, 60);
+  tween.setEnd(end, 40, 60);
+  tween.start(0);
+  assert.equal(tween.current.x, 80);
+  assert.equal(tween.update(500, false), false);
+  assert.equal(tween.current.alpha, 100);
+  assert.equal(tween.current.x, Math.trunc(200 * Math.sin(Math.PI / 4) + 100) - 20);
+  assert.equal(tween.update(1000, false), true);
+  assert.deepEqual(tween.end(), {x: 280, y: 0, width: 40, height: 60, alpha: 200});
+});
+
+test('the configuration keeps the native layout and defaults', () => {
+  const config = new HimorogiConfig();
+  assert.equal(config.bytes.length, CONFIG_SIZE);
+  assert.deepEqual([config.textSpeed, config.bgmVolume, config.windowOpacity], [50, 30, 60]);
+  config.markRead(3);
+  assert.equal(config.bytes[2658], 1);
+  assert.ok(new HimorogiConfig(config.bytes).isRead(3));
+  // Files of another size are not a configuration.
+  assert.equal(new HimorogiConfig(new Uint8Array(10)).textSpeed, 50);
+});
+
+const REVISION = {
+  id: 'test',
+  title: 'Test',
+  voices: ['suo'],
+  gauge: [32, 255],
+  movies: {},
+  pictures: [['bg.bmp']],
+};
+
+/** Runs scripts in a host without output. `step` advances native frames. */
+async function play(scripts) {
+  const log = [];
+  let ended = false;
+  const layer = (width, height) => ({width, height, clear() {}, add() {}});
+  const host = {
+    canvas: {fill() {}, draw() {}, capture: () => log.push('capture'), drawCaptured() {}},
+    loadImage: async (path) => (log.push(path), {width: 1280, height: 720}),
+    prefetchImage() {},
+    readScript: async (name) => (scripts[name] ? new Uint8Array(scripts[name]) : null),
+    createTextLayer: layer,
+    playSound: (path) => ({setVolume() {}, ended: () => true, stop: () => log.push(`-${path}`)}),
+    playMovie: async () => {},
+    saveConfig: () => log.push('save'),
+    unavailable: (command) => log.push(command),
+    diagnostic: (message) => log.push(message),
+    ended: () => (ended = true),
+    random: () => 0,
+  };
+  const config = new HimorogiConfig();
+  const game = new HimorogiGame(host, REVISION, config);
+  await game.start();
+  let now = 0;
+  const step = async (frames = 1) => {
+    for (let i = 0; i < frames; i++) {
+      game.frame((now += 1000 / 55));
+      game.draw();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return {game, config, log, step, ended: () => ended};
+}
+
+test('the script machine waits for messages and marks them read', async () => {
+  const run = await play({
+    'start.s': [...op.set(3, 5), ...op.number(9), ...op.message('ああ'), ...op.end()],
+  });
+  await run.step(3);
+  assert.equal(run.game.snapshot().mode, 'message');
+  assert.equal(run.game.variables[3], 5);
+  await run.step(20);
+  assert.equal(run.game.snapshot().mode, 'message');
+  assert.equal(run.config.isRead(9), false);
+  run.game.input.press('left');
+  await run.step(2);
+  assert.equal(run.config.isRead(9), true);
+  await run.step(2);
+  assert.ok(run.ended());
+});
+
+test('scenes load before the crossfade and input ends it', async () => {
+  const run = await play({
+    'start.s': [...op.background('bg.bmp'), ...op.scene(60000), ...op.end()],
+  });
+  await run.step(4);
+  assert.ok(run.log.indexOf('bgimage/bg.bmp') < run.log.indexOf('capture'));
+  assert.equal(run.game.snapshot().mode, 'crossfade');
+  run.game.input.press('left');
+  await run.step(3);
+  assert.ok(run.ended());
+  assert.equal(run.config.bytes[351], 1);
+});
+
+test('a choice jumps to its option and remembers it', async () => {
+  const head = [...op.options()];
+  const body = 4 + 2 * (8 + 4) + 4;
+  const script = [
+    ...head,
+    ...op.option('はい', body),
+    ...op.option('いえ', body + 8),
+    ...op.choice(2),
+    ...op.set(1, 10),
+    ...op.set(2, 20),
+    ...op.end(),
+  ];
+  const run = await play({'start.s': script});
+  await run.step(6);
+  assert.equal(run.game.snapshot().mode, 'choice');
+  // The second option's area.
+  run.game.input.move(300, 300);
+  await run.step(2);
+  run.game.input.press('left');
+  await run.step(80);
+  assert.ok(run.ended());
+  assert.deepEqual([run.game.variables[1], run.game.variables[2]], [0, 20]);
+  assert.ok(run.config.isChosen(2, 1));
+  assert.ok(!run.config.isChosen(2, 0));
+});
+
+test('fast-forwarding stops at an unread message', async () => {
+  const run = await play({
+    'start.s': [
+      ...op.number(1),
+      ...op.message('あ'),
+      ...op.wait(60000),
+      ...op.number(2),
+      ...op.message('い'),
+      ...op.end(),
+    ],
+  });
+  run.config.markRead(1);
+  await run.step(3);
+  run.game.input.move(880, 708);
+  await run.step(1);
+  run.game.input.press('left');
+  await run.step(6);
+  assert.deepEqual([run.game.snapshot().mode, run.game.snapshot().message], ['message', 2]);
+});
+
+test('an unseen opening ends fast-forwarding even when movies are disabled', async () => {
+  for (const seen of [false, true]) {
+    const run = await play({
+      'start.s': [
+        ...op.number(1),
+        ...op.message('あ'),
+        ...[0xb2, 8, 0, 0, ...u32(0)],
+        ...op.wait(60000),
+        ...op.end(),
+      ],
+    });
+    run.config.bytes[207] = 1;
+    run.config.markRead(1);
+    if (seen) run.config.markMovieSeen(1);
+    await run.step(3);
+    run.game.input.move(880, 708);
+    run.game.input.press('left');
+    await run.step(6);
+    assert.equal(run.ended(), seen);
+  }
+});
+
+test('unsupported opcodes stop the game with their location', async () => {
+  const run = await play({'start.s': [0x5e, 4, 0, 0]});
+  await assert.rejects(run.step(1), /Opcode 5e at start\.s:0/);
+});

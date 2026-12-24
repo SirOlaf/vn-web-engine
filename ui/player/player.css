@@ -298,7 +298,8 @@ a {
 
 #noah-surface,
 #rscript-surface,
-#artemis-surface {
+#artemis-surface,
+#himorogi-surface {
   position: absolute;
   inset: 0;
   min-width: 0;

@@ -1,0 +1,106 @@
+/**
+ * An engine revision: one build of `plugin/Script.dll`, which holds the script machine and
+ * every screen of a volume. The other plugins are identical in all known volumes.
+ */
+export interface HimorogiRevision {
+  readonly id: string;
+  readonly title: string;
+  /** Voice file prefixes in the order of the configuration's character volumes. */
+  readonly voices: readonly string[];
+  /** Upper bounds of variable 100 for each picture of the lily gauge (0x1006DFA0). */
+  readonly gauge: readonly number[];
+  /** Movies by the operand of opcode B2 plus one (0x1000F510). */
+  readonly movies: Readonly<Record<number, string>>;
+  /** Gallery pictures: up to ten variants of each (0x1006E160). */
+  readonly pictures: readonly (readonly string[])[];
+}
+
+const PRINTEMPS_PICTURES: readonly (readonly string[])[] = [
+  ['ev001a.bmp', 'ev001b.bmp'],
+  ['ev002.bmp'],
+  ['ev003.bmp'],
+  ['ev004.bmp'],
+  ['ev005.bmp'],
+  ['ev006.bmp'],
+  ['ev007.bmp'],
+  ['ev008a.bmp', 'ev008b.bmp'],
+  ['ev009.bmp'],
+  ['ev010a.bmp', 'ev010b.bmp'],
+  ['ev011.bmp'],
+  ['ev012.bmp'],
+  ['ev013.bmp'],
+  ['ev014.bmp'],
+  ['ev015.bmp'],
+  ['ev016.bmp'],
+  ['ev017a.bmp', 'ev017b.bmp'],
+  ['ev018a.bmp', 'ev018b.bmp'],
+  ['ev019a.bmp', 'ev019b.bmp'],
+  ['ev020.bmp'],
+  ['ev021.bmp'],
+  ['ev022a.bmp', 'ev022b.bmp'],
+  ['ev023.bmp'],
+  ['ev024a.bmp', 'ev024b.bmp'],
+  ['ev025.bmp'],
+  ['ev026a.bmp', 'ev026b.bmp'],
+  [
+    'ev027a.bmp',
+    'ev027b.bmp',
+    'ev027c.bmp',
+    'ev027d.bmp',
+    'ev027e.bmp',
+    'ev027f.bmp',
+    'ev027g.bmp',
+  ],
+  ['ev028a.bmp', 'ev028b.bmp'],
+  ['ev029.bmp'],
+  ['ev030.bmp'],
+  ['cut001a.bmp'],
+  ['cut002a.bmp'],
+  ['cut003a.bmp'],
+  ['cut004a.bmp'],
+  ['cut005a.bmp'],
+  ['cut012a.bmp'],
+  ['cut006a.bmp'],
+  ['cut009a.bmp'],
+  ['cut014a.bmp'],
+  ['cut010a.bmp'],
+  ['cut013a.bmp'],
+  ['cut008a.bmp'],
+  ['cut011_.bmp'],
+  ['cut015_.bmp'],
+  ['cut016_.bmp'],
+];
+
+const REVISIONS: Readonly<Record<string, HimorogiRevision>> = {
+  '92a12ed2a15fbd7d': {
+    id: 'printemps',
+    title: 'FLOWERS -Le volume sur printemps-',
+    voices: ['suo', 'may', 'rik', 'ich', 'rin', 'ner', 'yuz', 'dar'],
+    gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
+    pictures: PRINTEMPS_PICTURES,
+    movies: {1: 'video/op.mpg', 2: 'video/uro_op2.mpg'},
+  },
+};
+
+/** Volumes whose engine revision is documented but not implemented. */
+const KNOWN: Readonly<Record<string, string>> = {
+  c3d92deec620c091: 'FLOWERS -Le volume sur été-',
+  '905cf989b46faba0': 'FLOWERS -Le volume sur automne-',
+  db233fb6c9f4edc3: 'FLOWERS -Le volume sur hiver-',
+};
+
+/** Selects the revision by the SHA-256 of `plugin/Script.dll`. */
+export async function identifyHimorogi(scriptLibrary: Uint8Array): Promise<HimorogiRevision> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new Uint8Array(scriptLibrary)),
+  );
+  const prefix = Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+  const revision = REVISIONS[prefix];
+  if (revision) return revision;
+  const known = KNOWN[prefix];
+  throw new Error(
+    known
+      ? `${known} is not supported yet.`
+      : `Unknown Himorogi engine revision (Script.dll ${prefix}).`,
+  );
+}

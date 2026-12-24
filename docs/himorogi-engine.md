@@ -139,28 +139,28 @@ The counts are occurrences in Printemps, Été, Automne and Hiver scripts.
 
 ### Flow
 
-| Op      | Counts          | Effect                                                                                             |
-| ------- | --------------- | -------------------------------------------------------------------------------------------------- |
-| `01`    | 122 99 90 113   | End. Returns to the title through a 3 s crossfade, or to the extras screen that started the script |
-| `02`    | 96 86 78 95     | Load the named script and continue at its start                                                    |
-| `04`    | 8 25 13 26      | `var[u16@2] = s32@4`                                                                               |
-| `05`    | 151 187 137 107 | `var[u16@2] += s32@4`                                                                              |
-| `06`    | 5 19 12 25      | Jump to `u32@12` if `var[u32@4] == s32@8`                                                          |
-| `07`    | unused          | as `06`, `!=`                                                                                      |
-| `08`    | 10 7 5 7        | as `06`, `>`                                                                                       |
-| `09`    | 0 1 1 2         | as `06`, `<`                                                                                       |
-| `0A 0B` | unused          | as `06`, `>=` and `<=`                                                                             |
-| `0D`    | 195 112 74 69   | Jump to `u32@4`                                                                                    |
-| `1B`    | 84 61 46 38     | Show the choice; `u8@2` is the choice number                                                       |
-| `1C`    | 84 61 46 38     | Begin a choice: clear the options                                                                  |
-| `1D`    | 196 138 106 85  | Add an option: text, target `u32@4`; at most four                                                  |
-| `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                             |
-| `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                        |
-| `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                         |
-| `57`    | 0 5 4 2         | Write the configuration file; later volumes also evaluate completion flags                         |
-| `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                      |
-| `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled                                                 |
-| `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                               |
+| Op      | Counts          | Effect                                                                                                  |
+| ------- | --------------- | ------------------------------------------------------------------------------------------------------- |
+| `01`    | 122 99 90 113   | End. Returns to the title through a 3 s crossfade, or to the extras screen that started the script      |
+| `02`    | 96 86 78 95     | Load the named script and continue at its start                                                         |
+| `04`    | 8 25 13 26      | `var[u16@2] = s32@4`                                                                                    |
+| `05`    | 151 187 137 107 | `var[u16@2] += s32@4`                                                                                   |
+| `06`    | 5 19 12 25      | Jump to `u32@12` if `var[u32@4] == s32@8`                                                               |
+| `07`    | unused          | as `06`, `!=`                                                                                           |
+| `08`    | 10 7 5 7        | as `06`, `>`                                                                                            |
+| `09`    | 0 1 1 2         | as `06`, `<`                                                                                            |
+| `0A 0B` | unused          | as `06`, `>=` and `<=`                                                                                  |
+| `0D`    | 195 112 74 69   | Jump to `u32@4`                                                                                         |
+| `1B`    | 84 61 46 38     | Show the choice; `u8@2` is the choice number                                                            |
+| `1C`    | 84 61 46 38     | Begin a choice: clear the options                                                                       |
+| `1D`    | 196 138 106 85  | Add an option: text, target `u32@4`; at most four                                                       |
+| `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                                  |
+| `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                             |
+| `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                              |
+| `57`    | 0 5 4 2         | Write the configuration file; later volumes also evaluate completion flags                              |
+| `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                           |
+| `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled. Ends a fast-forward until the opening has been seen |
+| `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                                    |
 
 A new choice target is remembered per choice number and option, and marks options the
 player has taken before.

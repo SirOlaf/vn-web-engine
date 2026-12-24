@@ -15,7 +15,9 @@ import type {RScriptApini} from '../apini.js';
 import type {RScriptMessages} from '../messages.js';
 import type {RScriptFiles} from '../files.js';
 import {RScriptGame, type RScriptSaveStorage} from '../runtime/game.js';
-import {CanvasGlyphRasterizer, CanvasPresenter} from './canvas.js';
+import {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
+import {DEFAULT_FACES} from '../runtime/text-block.js';
+import {CanvasPresenter} from './canvas.js';
 import {RScriptDomText} from './dom-text.js';
 import {listRScriptFonts} from './font-catalog.js';
 
@@ -101,7 +103,7 @@ export class RScriptBrowserPlayer {
     const messageBox = new BrowserWindowsMessageBoxHost(this.panel, () =>
       this.canvas.focus({preventScroll: true}),
     );
-    const rasterizer = new CanvasGlyphRasterizer(document);
+    const rasterizer = new CanvasGlyphRasterizer(document, DEFAULT_FACES);
     this.domText = new RScriptDomText({
       document,
       parent: this.panel,
