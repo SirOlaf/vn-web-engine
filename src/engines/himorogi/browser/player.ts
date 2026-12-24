@@ -62,7 +62,7 @@ export class HimorogiBrowserPlayer {
   private readonly soundPaths: string[] = [];
   private readonly pictures = new Map<string, Promise<BrowserPicture | null>>();
   private readonly abort = new AbortController();
-  private readonly touch = new TouchMouse();
+  private readonly touch = new TouchMouse(undefined, () => this.game.pans);
   private touchButtons = 0;
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
   private movieRenderer: YuvRenderer | null = null;
@@ -305,6 +305,8 @@ export class HimorogiBrowserPlayer {
 
   private drainTouch(): void {
     const {input} = this.game;
+    const pan = this.touch.takePan();
+    if (pan) input.pan(pan.x, pan.y);
     // Sampling repeats the last frame once the queue is empty.
     for (let i = 0; i < 16; i++) {
       const {x, y, buttons, pressedButtons} = this.touch.sample();

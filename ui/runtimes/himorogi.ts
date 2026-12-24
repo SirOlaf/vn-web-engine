@@ -33,6 +33,9 @@ const displayHost = new BrowserPageFullscreenHost(
 );
 fullscreenControls = mountFullscreenControls(displayHost);
 
+/** How long a message stays over the game. */
+const NOTICE_MS = 8000;
+
 interface Installation {
   readonly files: HimorogiFiles;
   readonly revision: HimorogiRevision;
@@ -143,7 +146,27 @@ function storage(store: IndexedDbStore): HimorogiSaveStorage {
   };
 }
 
+/** Shows messages over the game for a while; the sidebar that keeps the latest is closed. */
+function gameNotices(): {readonly element: HTMLElement; show(message: string): void} {
+  const element = document.createElement('p');
+  element.setAttribute('role', 'status');
+  element.style.pointerEvents = 'none';
+  element.hidden = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    element,
+    show(message) {
+      report(message);
+      element.textContent = message;
+      element.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => (element.hidden = true), NOTICE_MS);
+    },
+  };
+}
+
 function run({files, revision, saves}: Installation): void {
+  const notices = gameNotices();
   player = new HimorogiBrowserPlayer({
     files,
     revision,
@@ -159,11 +182,12 @@ function run({files, revision, saves}: Installation): void {
       },
       setStretch: (on) => displayHost.setScaling(on ? 'stretch' : 'fit'),
     },
-    notice: report,
+    notice: notices.show,
     diagnostic: (message) => console.warn(`[Himorogi] ${message}`),
     exit: stopped,
   });
   element('welcome').hidden = true;
+  player.panel.append(notices.element);
   surface.replaceChildren(player.panel);
   sidebar.hidden = false;
   collapse(true);

@@ -1241,3 +1241,79 @@ test('the stretch setting follows the display of the page', async () => {
   const again = await play(STORY, {config, opening: true});
   assert.ok(!again.host.display.stretch);
 });
+
+test('a quick save that cannot be read leaves the game running', async () => {
+  const run = await play(STORY);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickSave);
+  await run.step(110);
+  const {readSave} = run.host;
+  run.host.readSave = () => Promise.reject(new Error('Storage is closed'));
+  await run.click(...at.quickLoad);
+  await run.step(5);
+  assert.ok(run.log.includes('The save could not be loaded: Storage is closed'));
+  assert.deepEqual([run.screen(), run.game.snapshot().mode], [null, 'message']);
+  // The button still works once the storage does.
+  run.host.readSave = readSave;
+  await run.click(...at.quickLoad);
+  assert.equal(run.screen(), 'quick-load');
+});
+
+/** Opens a page of the extras in a game whose routes are cleared. */
+async function openExtra(index) {
+  const config = new HimorogiConfig();
+  for (const flag of REVISION.endings) config.setCleared(flag);
+  config.markPicture(0, 1);
+  const run = await play(STORY, {config, opening: true});
+  await run.until(() => run.screen() === 'title', 15);
+  for (let i = 0; i < 3; i++) await run.click(100, 100);
+  await run.click(...at.titleItem(3));
+  await run.until(() => run.screen() === 'extras');
+  await run.step(60);
+  await run.click(...at.extra(index));
+  await run.step(90);
+  return run;
+}
+
+test('a comment of the cast ends when its page is gone', async () => {
+  const run = await openExtra(2);
+  assert.equal(run.screen(), 'voices');
+  const {playSound} = run.host;
+  run.host.playSound = (...sound) => ({...playSound(...sound), ended: () => false});
+  await run.click(250, 200);
+  await run.step(10);
+  assert.ok(run.log.includes('+voice/comment0.ogg'));
+  await run.click(...at.closeExtra);
+  assert.ok(!run.log.includes('-voice/comment0.ogg'));
+  await run.until(() => run.screen() === 'extras');
+  assert.ok(run.log.includes('-voice/comment0.ogg'));
+});
+
+test('a finger drags a picture that is larger than the screen', async () => {
+  const run = await openExtra(0);
+  assert.equal(run.screen(), 'graphics');
+  const {loadImage, canvas} = run.host;
+  const picture = {path: 'tall', width: 1280, height: 1440};
+  run.host.loadImage = async (path) => (path === 'bgimage/bg.bmp' ? picture : loadImage(path));
+  let top = null;
+  const {draw} = canvas;
+  canvas.draw = (image, ...rest) => {
+    if (image === picture) top = rest[5];
+    draw(image, ...rest);
+  };
+  assert.equal(run.game.pans, false);
+  await run.click(150, 200);
+  await run.step(40);
+  assert.deepEqual([run.game.pans, top], [true, 0]);
+  run.game.input.pan(0, -300);
+  await run.step(1);
+  assert.equal(top, 300);
+  run.game.input.pan(0, -900);
+  await run.step(1);
+  assert.equal(top, 720);
+  run.game.input.pan(0, 100);
+  await run.step(2);
+  assert.equal(top, 620);
+  await run.click(150, 200);
+  assert.equal(run.game.pans, false);
+});

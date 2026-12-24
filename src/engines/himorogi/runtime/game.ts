@@ -273,6 +273,11 @@ export class HimorogiGame {
     this.host.saveConfig(this.config.bytes);
   }
 
+  /** A drag of a finger moves what is shown, instead of being the left button. */
+  get pans(): boolean {
+    return this.screens.at(-1)?.pans ?? false;
+  }
+
   /** Space is the right button while a message is shown (0x1000BF20). */
   pressSpace(): void {
     if (!this.pending && !this.screens.length && this.mode.kind === 'message')
@@ -670,8 +675,7 @@ export class HimorogiGame {
     try {
       await this.host.writeSave(saveFileName(slot), bytes);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.host.notice(`The game could not be saved: ${reason}`);
+      this.tellFailure('The game could not be saved', error);
       return false;
     }
     this.config.rememberSave(slot);
@@ -688,15 +692,21 @@ export class HimorogiGame {
   }
   private quickLoad(): void {
     this.defer(
-      this.host.readSave(saveFileName(QUICK_SLOT)).then((bytes) => {
-        const save = bytes && decodeSave(bytes);
-        if (save)
-          this.screens.push(
-            new QuickLoadPrompt(this.context, this.window.noticePicture, save.state),
-          );
-        else this.quickSaved = false;
-      }),
+      this.host.readSave(saveFileName(QUICK_SLOT)).then(
+        (bytes) => {
+          const save = bytes && decodeSave(bytes);
+          if (save)
+            this.screens.push(
+              new QuickLoadPrompt(this.context, this.window.noticePicture, save.state),
+            );
+          else this.quickSaved = false;
+        },
+        (error: unknown) => this.tellFailure('The save could not be loaded', error),
+      ),
     );
+  }
+  private tellFailure(what: string, error: unknown): void {
+    this.host.notice(`${what}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   /**
@@ -708,8 +718,7 @@ export class HimorogiGame {
     try {
       prepared = await this.prepareRestore(state);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.host.notice(`The save could not be loaded: ${reason}`);
+      this.tellFailure('The save could not be loaded', error);
       // The screen that asked gives way to what is below it.
       if (this.screens[0] instanceof TitleScreen) return this.loadTitle(false, 1000);
       this.beginCrossfade(crossfade ?? 1000);

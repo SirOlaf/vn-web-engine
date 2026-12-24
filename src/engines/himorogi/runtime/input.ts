@@ -7,6 +7,10 @@ export class HimorogiInput {
   control = false;
   /** Positive away from the player, negative towards. */
   wheel = 0;
+  /** How far a finger dragged what is shown since the last frame. */
+  panX = 0;
+  panY = 0;
+  private dragged = {x: 0, y: 0};
   private next = {left: false, right: false, control: false, wheel: 0};
   private released = false;
 
@@ -28,6 +32,10 @@ export class HimorogiInput {
   scroll(direction: number): void {
     this.next.wheel = direction;
   }
+  pan(x: number, y: number): void {
+    this.dragged.x += x;
+    this.dragged.y += y;
+  }
   move(x: number, y: number): void {
     this.x = x;
     this.y = y;
@@ -36,6 +44,8 @@ export class HimorogiInput {
   /** Takes the state for one frame. */
   sample(): void {
     ({left: this.left, right: this.right, control: this.control, wheel: this.wheel} = this.next);
+    ({x: this.panX, y: this.panY} = this.dragged);
+    this.dragged = {x: 0, y: 0};
     if (this.released) {
       this.next.left = this.next.right = false;
       this.released = false;

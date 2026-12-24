@@ -390,6 +390,10 @@ when that flag is set.
 The title opens the extras once clear flag 1 is set. In them, pictures and endings are always open,
 music needs flag 7, voices need every picture to have been seen, and comics need flags 1 to 7.
 
+On the settings screen, only the music follows its volume at once. The volumes of sound effects and
+voices apply to the next sound that starts (`0x10006140`). A comment of the cast stops when its page is
+removed (`0x10032EB0`).
+
 The backlog keeps 250 lines, including those of `3F`. A chosen option is added between two `※`.
 
 A click, Control or the setting that skips effects ends any fade of a screen. Interface sounds are

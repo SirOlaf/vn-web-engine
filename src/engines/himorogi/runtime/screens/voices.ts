@@ -30,6 +30,13 @@ export class VoicesScreen extends GalleryScreen {
     return new VoicesScreen(context, base, parts);
   }
 
+  /** A comment plays on until the page is gone (0x10032EB0). */
+  override update(now: number): ScreenAction | null {
+    const action = super.update(now);
+    if (action) this.context.voice.stop();
+    return action;
+  }
+
   protected interact(): ScreenAction | null {
     const {context} = this;
     const {input, voice} = context;

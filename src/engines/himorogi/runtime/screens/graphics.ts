@@ -42,6 +42,11 @@ interface View {
   scrolling: number;
 }
 
+/** How far a picture can scroll: sideways when it is wider than the screen, else down. */
+function room({width, height}: HimorogiImage): number {
+  return width > WIDTH ? width - WIDTH : Math.max(0, height - HEIGHT);
+}
+
 /** The pictures the player has seen (0x1002D6B0). */
 export class GraphicsScreen extends GalleryScreen {
   readonly name = 'graphics';
@@ -85,6 +90,10 @@ export class GraphicsScreen extends GalleryScreen {
   }
   private get pages(): number {
     return Math.ceil(this.pictures.length / PER_PAGE);
+  }
+
+  get pans(): boolean {
+    return this.view !== null && !this.hiding && room(this.view.image) > 0;
   }
 
   protected interact(now: number): ScreenAction | null {
@@ -148,17 +157,15 @@ export class GraphicsScreen extends GalleryScreen {
       return;
     }
     if (context.crossfading()) return;
-    const {width, height} = view.image;
+    const wide = view.image.width > WIDTH;
     if (input.wheel) {
       view.direction = -Math.sign(input.wheel);
       view.scrolling = now + SCROLL_MS;
       input.clear();
     }
-    const room = width > WIDTH ? width - WIDTH : Math.max(0, height - HEIGHT);
-    if (now < view.scrolling) {
-      const step = width > WIDTH ? SCROLL_X : SCROLL_Y;
-      view.scroll = Math.min(room, Math.max(0, view.scroll + view.direction * step));
-    }
+    let step = wide ? -input.panX : -input.panY;
+    if (now < view.scrolling) step += view.direction * (wide ? SCROLL_X : SCROLL_Y);
+    view.scroll = Math.min(room(view.image), Math.max(0, view.scroll + step));
     if (input.left) {
       input.clear();
       this.show(view.index, view.variant + 1);

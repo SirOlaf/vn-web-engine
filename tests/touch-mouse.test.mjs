@@ -228,3 +228,33 @@ test('cancelling either captured finger clears a pending two-finger click', () =
     assert.ok(drain(touch).every((f) => !f.buttons && !f.pressedButtons && !f.inside));
   }
 });
+
+test('a drag pans instead of pressing while the game asks for it', () => {
+  let pans = true;
+  const touch = new TouchMouse(
+    () => 0,
+    () => pans,
+  );
+  const at = (x, y) => ({x, y, inside: true});
+  const pressed = () => Array.from({length: 6}, () => touch.sample().pressedButtons);
+  touch.down(1, true, at(50, 50));
+  touch.move(1, at(50, 45));
+  assert.equal(touch.takePan(), null);
+  touch.move(1, at(50, 30));
+  touch.move(1, at(52, 20));
+  assert.deepEqual(touch.takePan(), {x: 2, y: -30});
+  assert.equal(touch.takePan(), null);
+  touch.up(1, at(52, 15));
+  assert.deepEqual(touch.takePan(), {x: 0, y: -5});
+  assert.deepEqual(pressed(), [0, 0, 0, 0, 0, 0]);
+  // A tap still clicks.
+  touch.down(2, true, at(10, 10));
+  touch.up(2, at(10, 10));
+  assert.ok(pressed().includes(1));
+  // Otherwise a drag is the left button.
+  pans = false;
+  touch.down(3, true, at(50, 50));
+  touch.move(3, at(50, 30));
+  assert.equal(touch.takePan(), null);
+  assert.ok(pressed().includes(1));
+});

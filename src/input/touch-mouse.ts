@@ -13,11 +13,12 @@ interface Contact {
   point: TouchMousePoint;
   client: {x: number; y: number};
   since: number;
-  mode: 'pending' | 'drag' | 'secondary';
+  mode: 'pending' | 'drag' | 'pan' | 'secondary';
 }
 
 /** Host touch-to-mouse gestures, independent of game actions and native click rules.
  * Tap: left click. Move >8 CSS px: left drag. Hold still 500 ms or add a second finger: one right click.
+ * While `pans` returns true, a drag that begins presses nothing; `takePan` reports its distance.
  * Button transitions survive between samples; moves coalesce after the press anchor.
  */
 export class TouchMouse {
@@ -25,7 +26,11 @@ export class TouchMouse {
   private fingers = new Set<number>();
   private current: TouchMouseFrame = {x: 0, y: 0, inside: false, buttons: 0, pressedButtons: 0};
   private pending: TouchMouseFrame[] = [];
-  constructor(private readonly now: () => number = () => performance.now()) {}
+  private panned: {x: number; y: number} | null = null;
+  constructor(
+    private readonly now: () => number = () => performance.now(),
+    private readonly pans: () => boolean = () => false,
+  ) {}
   get active(): boolean {
     return this.fingers.size !== 0;
   }
@@ -55,11 +60,21 @@ export class TouchMouse {
   move(id: number, point: TouchMousePoint, client = {x: point.x, y: point.y}): void {
     if (!this.owns(id)) return;
     const contact = this.contact!;
+    const before = contact.point;
     contact.point = point;
+    if (contact.mode === 'pan') {
+      this.pan(before, point);
+      return;
+    }
     if (
       contact.mode === 'pending' &&
       Math.hypot(client.x - contact.client.x, client.y - contact.client.y) > 8
     ) {
+      if (this.pans()) {
+        contact.mode = 'pan';
+        this.pan(contact.anchor, point);
+        return;
+      }
       contact.mode = 'drag';
       this.push({...contact.anchor, buttons: 1, pressedButtons: 1});
     }
@@ -92,7 +107,14 @@ export class TouchMouse {
     this.fingers.clear();
     this.contact = undefined;
     this.pending = [];
+    this.panned = null;
     this.current = {...this.current, inside: false, buttons: 0, pressedButtons: 0};
+  }
+  /** How far a panning finger moved since the last call, or null. */
+  takePan(): {x: number; y: number} | null {
+    const {panned} = this;
+    this.panned = null;
+    return panned;
   }
   sample(): TouchMouseFrame {
     this.longPress();
@@ -101,6 +123,10 @@ export class TouchMouse {
     const result = {...this.current};
     this.current = {...this.current, pressedButtons: 0};
     return result;
+  }
+  private pan(from: TouchMousePoint, to: TouchMousePoint): void {
+    const {x, y} = this.panned ?? {x: 0, y: 0};
+    this.panned = {x: x + to.x - from.x, y: y + to.y - from.y};
   }
   private longPress(): void {
     const c = this.contact;

@@ -38,6 +38,8 @@ export interface Screen {
   readonly name: string;
   update(now: number): ScreenAction | null;
   draw(): void;
+  /** Shows something larger than the screen, which a finger can drag. */
+  readonly pans?: boolean;
   /** Another screen opened above this one. */
   cover?(): void;
 }
