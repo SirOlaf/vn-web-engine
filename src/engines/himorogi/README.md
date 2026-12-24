@@ -58,7 +58,16 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
   empties the backlog in the original and removes the speaker's name from the window; here the backlog
   is cut where the choice was. The music returns with its full volume.
 - In _Été_, a fast-forward that passes a movement moves all other sprites to the left edge until the
-  next scene. Here they keep their places.
+  next scene. Here they keep their places. The original also puts sprites back where they were before
+  a movement that ended by itself, and those of easing 4 at the lowest or highest point of their swing;
+  here every sprite stands where its movement leaves it.
+- The original fills a page of vertical text with the latest lines of the backlog after a fast-forward or
+  loading. Lines of opcode `3F` between its messages then appear on the page and push out the first
+  ones. Here the page shows its own messages.
+- In _Été_, a second effect channel that the script has lowered returns at full volume after a
+  fast-forward or loading. Here it stays lowered, which Hiver's engine corrects too. Volume changes also
+  apply to sounds that begin during a fast-forward and to music whose setting is at zero, and a save
+  made during a change holds the level it leads to.
 - Thumbnails are averaged. The original picks single pixels.
 - The setting that moves the pointer is kept but has no effect, as a page cannot move it.
 - The aspect ratio setting is the stretch option of the player page, which the browser keeps for all

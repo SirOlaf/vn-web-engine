@@ -107,7 +107,10 @@ const op = {
 
 /** Opcodes 72, 73, 74 and 75: a movement of slot 1 that is prepared, started and given up. */
 const movement = {
-  from: (x, y, alpha) => [...[0x72, 20, 0, 1], ...[x, y, 100, 100, alpha, 0, 0, 90].flatMap(u16)],
+  from: (x, y, alpha, endless = 0) => [
+    ...[0x72, 20, 0, 1],
+    ...[x, y, 100, 100, alpha, endless, 0, 90].flatMap(u16),
+  ],
   to: (x, y, alpha, ms, easing = 3) => [
     ...[0x73, 20, 1, easing],
     ...[x, y, 100, 100].flatMap(u16),
@@ -932,6 +935,7 @@ test('a page of vertical text comes back with all its messages', async () => {
       ...op.window(1),
       ...op.showWindow(),
       ...op.message('ああ'),
+      ...op.history('ここ'),
       ...op.message('いい'),
       ...op.wait(60000),
     ],
@@ -1361,6 +1365,19 @@ test('a swinging movement returns to where it began on one axis', () => {
   }
 });
 
+test('skipping effects ends movements, but not those without an end', () => {
+  const start = (endless) => startTween(40, 60, [0, 0, 0, endless], [0, 0, 255, 1000]);
+  assert.ok(start(0).update(500, true));
+  const endless = start(1);
+  for (const [now, alpha] of [
+    [500, 127],
+    [750, 191],
+  ]) {
+    assert.ok(!endless.update(now, true));
+    assert.equal(endless.current.alpha, alpha);
+  }
+});
+
 test('independent movements outlast messages, and what they hide is taken away', async () => {
   const script = {
     'start.s': [
@@ -1392,33 +1409,42 @@ test('independent movements outlast messages, and what they hide is taken away',
   assert.deepEqual(await fades(REVISION), [false, undefined]);
 });
 
-test('a fast-forward leaves sprites at the end of the movements it passed', async () => {
-  const config = new HimorogiConfig();
-  config.markRead(1);
-  const run = await play(
-    {
-      'start.s': [
-        ...sprite('suo.png', 640),
-        ...op.scene(1),
-        ...op.number(1),
-        ...op.message('ああ'),
-        ...movement.from(640, 0, 255),
-        ...movement.to(1000, 40, 255, 500),
-        ...movement.start(),
-        ...op.number(2),
-        ...op.message('いい'),
-      ],
-    },
-    {config, revision: SECOND},
-  );
-  await run.until(() => run.game.snapshot().mode === 'message');
-  await run.click(...summer.forward);
-  await run.until(() => run.game.snapshot().message === 2);
-  await run.step(5);
-  await run.click(...at.quickSave);
-  const {sprites} = decodeSave(run.saves.get('SAVEDATA00.DAT'), ETE.save).state;
-  assert.deepEqual([sprites[1].x, sprites[1].y], [1000, 40]);
-  assert.equal(alphaOf(run, 'fgimage/suo.png'), 255);
+test('a fast-forward leaves sprites at the end of their movements', async () => {
+  /** Where a sprite of 1280 pixels is drawn, given frames to wait before the fast-forward. */
+  const place = async ({passed, easing = 3, wait = 0}) => {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    const moves = [
+      ...movement.from(640, 0, 255),
+      ...movement.to(1000, 40, 255, 500, easing),
+      ...movement.start(),
+    ];
+    const run = await play(
+      {
+        'start.s': [
+          ...[...sprite('suo.png', 640), ...op.scene(1), ...op.number(1)],
+          ...(passed ? [...op.message('ああ'), ...moves] : [...moves, ...op.message('ああ')]),
+          ...[...op.number(2), ...op.message('いい'), ...op.wait(60000)],
+        ],
+      },
+      {config, revision: SECOND},
+    );
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.step(wait);
+    await run.click(...summer.forward);
+    await run.until(() => run.game.snapshot().message === 2);
+    await run.step(5);
+    await run.click(...at.quickSave);
+    const {drawn} = decodeSave(run.saves.get('SAVEDATA00.DAT'), ETE.save).state.sprites[1];
+    assert.equal(alphaOf(run, 'fgimage/suo.png'), 255);
+    return [drawn.x, drawn.y];
+  };
+  assert.deepEqual(await place({passed: true}), [360, 40]);
+  // This one comes back up to where it began.
+  assert.deepEqual(await place({passed: true, easing: 4}), [360, 0]);
+  // It runs, or is over by itself, when the fast-forward begins.
+  assert.deepEqual(await place({passed: false, wait: 5}), [360, 40]);
+  assert.deepEqual(await place({passed: false, wait: 60}), [360, 40]);
 });
 
 test('a fast-forward shows the page of vertical text it stopped on', async () => {
@@ -1431,6 +1457,7 @@ test('a fast-forward shows the page of vertical text it stopped on', async () =>
         ...op.showWindow(),
         ...op.number(1),
         ...op.message('ああ'),
+        ...op.history('ここ'),
         ...op.message('いい'),
         ...op.number(2),
         ...op.message('うう'),
@@ -1443,6 +1470,7 @@ test('a fast-forward shows the page of vertical text it stopped on', async () =>
   await run.click(...summer.forward);
   await run.until(() => run.game.snapshot().message === 2);
   await run.step(30);
+  // The line that only the backlog holds is not on the page.
   assert.equal(pageText(run), 'ああいいうう');
 });
 
@@ -1578,9 +1606,11 @@ test('a save of the second volume keeps movements, levels and the choices taken'
   assert.equal(String.fromCharCode(...block.cString(0x6ab60 + 128, 128)), 'bgm2');
 });
 
+const music = (name, loop) => [0x22, 5, 0, loop, name.length, ...ascii(name)];
+/** Opcodes BB to BE: the volume of the music or of the second effect channel, down and up. */
+const level = (opcode, percent, ms) => [opcode, 8, percent, percent, ...u32(ms)];
+
 test('a script lowers and raises the music, which can play once', async () => {
-  const music = (name, loop) => [0x22, 5, 0, loop, name.length, ...ascii(name)];
-  const level = (opcode, percent, ms) => [opcode, 8, percent, percent, ...u32(ms)];
   const volumes = [];
   const run = await play(
     {
@@ -1603,6 +1633,72 @@ test('a script lowers and raises the music, which can play once', async () => {
   assert.ok(run.log.includes('+bgm/one.ogg') && run.log.includes('+bgm/two.ogg loop'));
   assert.equal(Math.min(...volumes), 40);
   assert.equal(volumes.at(-1), 80);
+});
+
+test('lowered sounds stay lowered through a fast-forward and a save', async () => {
+  /** The volume at which every sound plays. */
+  const listen = (run) => {
+    const volumes = {};
+    const {playSound} = run.host;
+    run.host.playSound = (path, loop, volume) => {
+      volumes[path] = volume;
+      const sound = playSound(path, loop, volume);
+      return {...sound, setVolume: (value) => (volumes[path] = value)};
+    };
+    return volumes;
+  };
+  const settings = () => {
+    const config = new HimorogiConfig();
+    config.bgmVolume = config.effectVolume = 80;
+    config.markRead(1);
+    return config;
+  };
+  const sounds = [
+    ...[...music('one', 1), ...level(0xbb, 50, 2000)],
+    ...[...op.effect(1, 1, 'bell'), ...level(0xbd, 30, 2000)],
+  ];
+  const lowered = [40, 24];
+  const scripts = {
+    'start.s': [
+      ...[...op.window(0), ...op.showWindow(), ...op.number(1), ...op.message('ああ')],
+      ...[...sounds, ...op.number(2), ...op.message('いい'), ...op.wait(60000)],
+    ],
+  };
+  const heard = (volumes) => [volumes['bgm/one.ogg'], volumes['se/bell.ogg']];
+
+  const fast = await play(scripts, {config: settings(), revision: SECOND});
+  const passed = listen(fast);
+  await fast.until(() => fast.game.snapshot().mode === 'message');
+  await fast.click(...summer.forward);
+  await fast.until(() => fast.game.snapshot().message === 2);
+  await fast.step(5);
+  assert.deepEqual(heard(passed), lowered);
+
+  // Saved while the volumes still change.
+  const run = await play(scripts, {config: settings(), revision: SECOND});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.step(10);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().message === 2);
+  await run.step(10);
+  await run.click(...at.quickSave);
+  const again = await play(scripts, {config: settings(), revision: SECOND, saves: run.saves});
+  const loaded = listen(again);
+  await again.until(() => again.game.snapshot().mode === 'message');
+  await again.quickLoad();
+  assert.deepEqual(heard(loaded), lowered);
+});
+
+test('music is lowered while its setting is at zero too', async () => {
+  const run = await play(
+    {'start.s': [...music('one', 1), ...level(0xbb, 50, 100), ...op.message('ああ')]},
+    {revision: SECOND},
+  );
+  run.config.bgmVolume = 0;
+  await run.step(30);
+  await run.click(...at.quickSave);
+  const {levels} = decodeSave(run.saves.get('SAVEDATA00.DAT'), ETE.save).state;
+  assert.deepEqual(levels, [50, 100]);
 });
 
 test('the other credits have pictures and music of their own', async () => {

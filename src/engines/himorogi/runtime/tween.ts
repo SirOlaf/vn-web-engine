@@ -105,11 +105,15 @@ export class SpriteTween {
     this.from = this.to = NOWHERE;
   }
 
-  /** Advances to `now`; returns true when the movement ended. */
+  /**
+   * Advances to `now`; returns true when the movement ended. `skip` ends it at once, unless it is
+   * endless.
+   */
   update(now: number, skip: boolean): boolean {
     const elapsed = now - this.started;
     this.sample(elapsed);
-    if (!skip && Math.trunc((255 * elapsed) / this.duration) < 255) return false;
+    const over = Math.trunc((255 * elapsed) / this.duration) >= 255;
+    if (!over && (this.endless || !skip)) return false;
     if (this.endless || --this.repeat >= 0) {
       this.started = now;
       return false;
@@ -118,15 +122,15 @@ export class SpriteTween {
     return true;
   }
 
-  /** The centre the movement leads to, and the opacity there. */
+  /** The centre the sprite rests at after the movement, and its opacity there. */
   get goal(): Pick<Place, 'x' | 'y' | 'alpha'> {
-    return this.to;
+    const {x, y, alpha} = this.to;
+    return {x, y: this.easing === SWINGS_DOWN ? this.from.y : y, alpha};
   }
   /** Where the sprite rests after the movement. */
   end(): SpritePlacement {
     const at = this.measure(this.to);
-    const y = this.easing === SWINGS_DOWN ? this.from.y : at.y;
-    return {...at, x: at.x - this.halfWidth, y};
+    return {...at, x: at.x - this.halfWidth, y: this.goal.y};
   }
 
   save(): SavedMovement {

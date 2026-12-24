@@ -231,7 +231,9 @@ There are ten sprite slots, drawn in slot order.
 | `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                   |
 
 There are two sound effect channels. The percentages multiply the player's volume setting and change
-linearly. `23` returns the music to 100 percent and `29` channel 1.
+linearly. `23` returns the music to 100 percent and `29` channel 1. `BB` to `BE` do nothing without a
+sound on their channel, and `BB` also when the setting is 0 (`0x1001EE80` of Été). Loading and the end of
+a fast-forward play channel 1 without its percentage (`0x10029320`); Hiver applies it (`0x1002DDC0`).
 
 When a fast-forward ends at a message or a choice, `0x10028F80` plays the last BGM and the last
 sound of channel 1 again. In Printemps it loops that sound whatever its `u8@3` was. `BA` and an
@@ -323,7 +325,10 @@ From Été, movements are independent of messages: only `75` finishes them early
 those that are prepared but not started, moves the place of `13` to the end of a movement it
 finishes, and clears every slot whose last movement led to alpha 0. While fast-forwarding, `74` puts
 sprites at the end of their movement at once, and movements without an end start again when the
-fast-forward stops (`0x1001D890`, `0x1001D950`, `0x10020DA0` of Été).
+fast-forward stops (`0x1001D890`, `0x1001D950`, `0x10020DA0` of Été). The setting that skips effects,
+Control and skip mode end movements early, but not those without an end (`0x100227D0`). A movement that
+ends by itself leaves the place of `13` as it was, which matters only when a fast-forward stops in the
+same scene and puts sprites back at that place.
 
 ### Movies and credits
 
@@ -370,7 +375,9 @@ about 4. A shadow colour is set but never drawn. Full-width spaces advance one e
 for vertical text, this puts its upper edge there: 21 pixels below its position at size 24, and 10 at
 size 12 (**Checked**).
 
-When a fast-forward stops on a vertical page, Été shows the messages it passed on that page.
+When a fast-forward stops on a vertical page, Été shows the messages it passed on that page. It counts
+them and takes as many of the latest lines from the backlog, as loading does, which are others when a
+line of `3F` is among them (`0x1002A560`).
 
 `4D` fades only the vertical pages; the normal window ignores the opacity (`0x1001FCA0`). Scripts
 use it only with a page selected (**Checked**).

@@ -45,6 +45,10 @@ export class VolumeLevel {
   percent = 100;
   private ramp: {from: number; to: number; started: number; duration: number} | null = null;
 
+  /** The percentage once it no longer changes. */
+  get target(): number {
+    return this.ramp?.to ?? this.percent;
+  }
   set(percent: number): void {
     this.percent = percent;
     this.ramp = null;

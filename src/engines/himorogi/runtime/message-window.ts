@@ -40,7 +40,7 @@ export class MessageWindow {
   private readonly speaker: HimorogiTextLayer;
   private pageX = VERTICAL_START;
   /** Messages on the page of vertical text. */
-  pageMessages = 0;
+  private page: Uint8Array[] = [];
   private hovered: WindowButton | null = null;
   private gaugeIndex = 0;
   private gaugeAnimation: {kind: number; started: number} | null = null;
@@ -72,6 +72,10 @@ export class MessageWindow {
   }
   get windowStyle(): number {
     return this.style;
+  }
+  /** How many messages are on the page of vertical text. */
+  get pageMessages(): number {
+    return this.page.length;
   }
   /** `q_save_menu.png`, which also holds the quick-load question. */
   get noticePicture(): HimorogiImage {
@@ -105,7 +109,7 @@ export class MessageWindow {
   clearPage(): void {
     this.clearText();
     this.pageX = VERTICAL_START;
-    this.pageMessages = 0;
+    this.page = [];
   }
   clearText(): void {
     this.text.clear();
@@ -115,7 +119,7 @@ export class MessageWindow {
 
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
     if (this.style) {
-      this.pageMessages++;
+      this.page.push(message);
       return new MessageLayout(message, true, this.pageX, this.revision.layout.pageTop);
     }
     this.clearText();
@@ -158,15 +162,16 @@ export class MessageWindow {
     if (this.style && layout) this.pageX = layout.x - LINE_PITCH;
     else this.clearText();
   }
-  /** Counts a message that fast-forwarding passed, which `resumePage` shows. */
-  passMessage(): void {
-    if (this.resumesPage) this.pageMessages++;
+  /** Keeps a message that fast-forwarding passed, which `resumePage` shows. */
+  passMessage(message: Uint8Array): void {
+    if (this.resumesPage) this.page.push(message);
   }
   /** Shows the messages of the page again, after which the next one follows. */
-  resumePage(messages: readonly Uint8Array[]): void {
+  resumePage(): void {
     if (!this.resumesPage) return;
+    const {page} = this;
     this.clearPage();
-    if (messages.length) this.endMessage(this.restore(messages, new Uint8Array()));
+    if (page.length) this.endMessage(this.restore(page, new Uint8Array()));
   }
   private get resumesPage(): boolean {
     return this.style !== 0 && this.revision.resumesPages;

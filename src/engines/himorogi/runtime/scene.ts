@@ -122,10 +122,7 @@ export class Sprite {
    */
   endTween(): void {
     if (!this.independent) return this.finishTween();
-    if (this.tween.active) {
-      this.place();
-      this.rest();
-    }
+    if (this.tween.active) this.rest();
     this.giveUp();
   }
   /**
@@ -143,7 +140,7 @@ export class Sprite {
     this.tween.stop();
     if (this.tween.goal.alpha === 0) this.takeAway();
   }
-  /** The end of a movement takes the place of opcode 13. */
+  /** The end of an independent movement takes the place of opcode 13. */
   private place(): void {
     const {x, y} = this.tween.goal;
     this.x = x;
@@ -156,6 +153,7 @@ export class Sprite {
   }
 
   private rest(): void {
+    if (this.independent) this.place();
     const end = this.tween.end();
     this.drawn = {...end, alpha: 255};
     if (end.alpha === 0) {

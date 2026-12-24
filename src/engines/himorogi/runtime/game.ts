@@ -716,7 +716,8 @@ export class HimorogiGame {
         windowShown: window.shown,
         pageMessages: window.pageMessages,
         bgmLoops: this.bgmLoops,
-        levels: [this.bgm.level.percent, this.effects[1].level.percent],
+        // A change that is under way is not saved, so it counts as done.
+        levels: [this.bgm.level.target, this.effects[1].level.target],
         history: [...this.history],
       },
     };
@@ -860,7 +861,7 @@ export class HimorogiGame {
     if (state.mode === 'message') {
       this.name = state.speaker;
       this.voiceName = this.backlog.last?.voice ?? '';
-      const page = this.pageLines(state.windowStyle ? state.pageMessages : 0);
+      const page = state.windowStyle ? this.pageLines(state.pageMessages, before.unshown) : [];
       const messages = page.length ? page : [state.message];
       const layout = this.window.restore(messages, state.speaker);
       this.mode = {kind: 'message', layout, phase: 'shown', since: this.now};
@@ -872,10 +873,17 @@ export class HimorogiGame {
     }
     this.prefetch(this.position);
   }
-  /** The latest messages of the backlog. */
-  private pageLines(count: number): Uint8Array[] {
-    const {lines} = this.backlog;
-    return lines.slice(lines.length - count).map(({text}) => text);
+  /** The latest messages of the backlog, without the `unshown` lines that only it holds. */
+  private pageLines(count: number, unshown: readonly Uint8Array[]): Uint8Array[] {
+    const page: Uint8Array[] = [],
+      left = unshown.map(String);
+    for (const {text} of [...this.backlog.lines].reverse()) {
+      if (page.length === count) break;
+      const at = left.lastIndexOf(String(text));
+      if (at >= 0) left.splice(at, 1);
+      else page.unshift(text);
+    }
+    return page;
   }
   /** Loads what a save needs. Fails before anything of the running scenario changes. */
   private async prepareRestore(state: ScenarioState) {
@@ -888,26 +896,29 @@ export class HimorogiGame {
   }
   /**
    * What the records before a position set that a save leaves out: the message number, the colour
-   * of a background, and whether the second effect channel loops. The engine keeps the number and
-   * the colour from before loading.
+   * of a background, whether the second effect channel loops, and the lines since the page of text
+   * began that only the backlog shows. The engine keeps the number and the colour from before
+   * loading.
    *
    * Throws when the save continues where its script has no record, which would stop the game later.
    */
   private recordsBefore(
     script: Uint8Array,
     {mode, position, options}: ScenarioState,
-  ): {message: number; color: number; loops: boolean} {
+  ): {message: number; color: number; loops: boolean; unshown: Uint8Array[]} {
     const choosing = mode === 'choice';
     const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
-    const found = {message: 0, color: 0, loops: true};
+    const found = {message: 0, color: 0, loops: true, unshown: [] as Uint8Array[]};
     for (let at = 0; places.size && at < script.length;) {
       places.delete(at);
-      const {opcode, operands: a, next} = readScriptRecord(script, at);
+      const {opcode, operands: a, text, next} = readScriptRecord(script, at);
       if (at >= position) {
         // Only the places the options lead to are still looked for.
       } else if (opcode === 0x0c) found.message = a.u32(4);
       else if (opcode === 0x16) found.color = a.u32(4) & 0xffffff;
       else if ((opcode === 0x28 || opcode === 0x2d) && a.i8(2) === 1) found.loops = a.u8(3) === 1;
+      else if (opcode === 0x4c || opcode === 0xb6) found.unshown = [];
+      else if (opcode === 0x3f) found.unshown.push(new ByteView(text).cString(0, text.length));
       at = next;
     }
     if (places.size || (choosing && !options.length))
@@ -1179,15 +1190,12 @@ export class HimorogiGame {
         return next;
       // The volumes of the music and of the second effect channel, down and up.
       case 0xbb:
-        if (this.bgm.playing && config.bgmVolume)
-          this.bgm.level.rampTo(a.u8(3), this.now, a.u32(4));
-        return next;
       case 0xbc:
-        if (this.bgm.playing) this.bgm.level.rampTo(a.u8(2), this.now, a.u32(4));
+        this.changeLevel(this.bgm, a.u8(record.opcode === 0xbb ? 3 : 2), a.u32(4));
         return next;
       case 0xbd:
       case 0xbe:
-        if (this.effects[1].playing) this.effects[1].level.rampTo(a.u8(3), this.now, a.u32(4));
+        this.changeLevel(this.effects[1], a.u8(3), a.u32(4));
         return next;
       default:
         return this.unsupported(record);
@@ -1225,7 +1233,7 @@ export class HimorogiGame {
     this.backlog.add({text: this.lastMessage, name: this.name, voice: this.voiceName});
     if (this.fastForward) {
       this.finishMessage();
-      this.window.passMessage();
+      this.window.passMessage(this.lastMessage);
       return;
     }
     const layout = this.window.beginMessage(this.lastMessage, this.name);
@@ -1296,13 +1304,15 @@ export class HimorogiGame {
   /** Ends fast-forwarding and shows the state the skipped records described (0x10028F80). */
   private resume(then?: () => void): void {
     this.fastForward = false;
+    // Movements that began before are over, except those without an end.
+    const {sprites} = this.scene;
+    const running = sprites.filter((sprite) => sprite.runsOn);
+    for (const sprite of sprites) if (!sprite.tween.endless) sprite.finishTween();
     this.defer(
       this.scene.prepare().then((apply) => {
-        const {sprites} = this.scene;
-        const running = sprites.filter((sprite) => sprite.runsOn);
         apply();
         for (const sprite of running) sprite.startTween(this.now);
-        this.window.resumePage(this.pageLines(this.window.pageMessages));
+        this.window.resumePage();
         this.bgm.stop();
         if (this.bgm.name) this.playBgm(this.bgm.name, this.bgmLoops);
         this.stopEffects();
@@ -1381,9 +1391,22 @@ export class HimorogiGame {
   private playBgm(name: string, loop = true): void {
     this.bgm.play(`bgm/${name}.ogg`, loop, this.bgm.level.of(this.config.bgmVolume));
   }
-  /** Plays the effect of a channel, at the player's volume whatever the level of the channel. */
+  /** Plays the effect of a channel. */
   private playEffect(channel: SoundChannel, loop: boolean): void {
-    channel.play(`se/${channel.name}.ogg`, loop, this.config.effectVolume);
+    channel.play(`se/${channel.name}.ogg`, loop, channel.level.of(this.config.effectVolume));
+  }
+  /**
+   * Changes the level of a channel that plays something. A sound that fast-forwarding passed only
+   * starts when it stops, at the level it has by then.
+   */
+  private changeLevel(channel: SoundChannel, percent: number, duration: number): void {
+    const {bgmVolume, effectVolume} = this.config;
+    if (!this.fastForward) {
+      if (channel.playing) channel.level.rampTo(percent, this.now, duration);
+    } else if (channel.playing || channel.name) {
+      channel.level.set(percent);
+      channel.setVolume(channel === this.bgm ? bgmVolume : effectVolume);
+    }
   }
   private stopEffects(): void {
     for (const effect of this.effects) effect.stop();
