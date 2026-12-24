@@ -162,7 +162,8 @@ export async function storageContract(store) {
   );
   equal([...(await store.snapshot()).get('counter')], [12]);
   const snapshot = await store.snapshot();
-  snapshot.get('counter')[0] = 99;
+  // Values may be shared with the store and are read-only; the map belongs to the caller.
+  snapshot.delete('counter');
   equal([...(await store.snapshot()).get('counter')], [12]);
   await reg.deleteKey(key, true);
   equal(await reg.hasKey(key), false);

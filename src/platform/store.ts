@@ -59,6 +59,12 @@ export class MemoryStore implements RecordStore {
 /** Stores in this realm, by database name, for synchronous cache invalidation after a commit. */
 const openStores = new Map<string, Set<IndexedDbStore>>();
 
+function openChannel(database: string): BroadcastChannel | null {
+  return typeof BroadcastChannel === 'undefined'
+    ? null
+    : new BroadcastChannel(`vn-runtime-store:${database}`);
+}
+
 /**
  * One database per application/game/profile. Never falls back to transient storage.
  *
@@ -80,22 +86,21 @@ export class IndexedDbStore implements RecordStore {
     let peers = openStores.get(db.name);
     if (peers === undefined) openStores.set(db.name, (peers = new Set()));
     peers.add(this);
-    this.channel =
-      typeof BroadcastChannel === 'undefined'
-        ? null
-        : new BroadcastChannel(`vn-runtime-store:${db.name}`);
+    this.channel = openChannel(db.name);
     if (this.channel !== null) this.channel.onmessage = () => this.invalidate();
   }
   private invalidate(): void {
     this.cache = null;
     this.generation++;
   }
-  /** Runs when a readwrite transaction has committed `records` as the complete database state. */
-  private committed(records: Map<string, Uint8Array>): void {
+  /** Runs when a readwrite transaction has committed, which may be after the store was closed. */
+  private announce(): void {
     for (const peer of openStores.get(this.db.name) ?? []) if (peer !== this) peer.invalidate();
-    this.channel?.postMessage(null);
+    // A closed channel cannot post, but other tabs still have to hear of the last write.
+    const channel = this.closed ? openChannel(this.db.name) : this.channel;
+    channel?.postMessage(null);
+    if (this.closed) channel?.close();
     this.generation++;
-    this.cache = records;
   }
   static open(
     namespace: readonly string[],
@@ -166,8 +171,10 @@ export class IndexedDbStore implements RecordStore {
         };
         tx.oncomplete = () => {
           finish(false);
-          if (change) this.committed(result);
-          else if (generation === this.generation && !this.closed) this.cache = result;
+          if (change) {
+            this.announce();
+            if (!this.closed) this.cache = result; // The complete state of the database.
+          } else if (generation === this.generation && !this.closed) this.cache = result;
           resolve(change || this.cache !== result ? result : new Map(result));
         };
         const cursor = store.openCursor();
@@ -252,7 +259,7 @@ export class IndexedDbStore implements RecordStore {
   }
   /**
    * Stores one record, whatever the others hold. Unlike `update`, its cost does not grow with
-   * the database, but it cannot depend on what is stored. A store may be closed right after.
+   * the database, but it cannot depend on what is stored.
    */
   put(key: string, bytes: Uint8Array): Promise<void> {
     if (this.closed) return Promise.reject(new Error('Storage is closed'));
@@ -261,9 +268,7 @@ export class IndexedDbStore implements RecordStore {
       const tx = this.db.transaction('records', 'readwrite');
       tx.onabort = () => reject(tx.error ?? new Error('Storage transaction aborted'));
       tx.oncomplete = () => {
-        for (const peer of openStores.get(this.db.name) ?? []) if (peer !== this) peer.invalidate();
-        if (!this.closed) this.channel?.postMessage(null);
-        this.generation++;
+        this.announce();
         // A cache that is still there has seen every commit before this one.
         this.cache?.set(key, value);
         recordRuntimeMetric('storage.idb.write-bytes', value.byteLength);
@@ -272,6 +277,7 @@ export class IndexedDbStore implements RecordStore {
       tx.objectStore('records').put(value, key);
     });
   }
+  /** Writes that have begun still finish, and their promises settle. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
