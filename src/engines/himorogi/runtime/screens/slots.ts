@@ -82,7 +82,7 @@ async function decodeSlot({host, revision}: ScreenContext, slot: number): Promis
   const preview = host.createTextLayer(330, 22, 'gothic');
   // Line breaks and ruby are left out.
   let x = 0;
-  for (const glyph of new MessageLayout(save.state.message, false).rest()) {
+  for (const glyph of new MessageLayout(save.state.message).rest()) {
     if (glyph.size === RUBY_SIZE || x >= PREVIEW_LENGTH * PREVIEW_SIZE) continue;
     preview.add({...glyph, x, y: 0, size: PREVIEW_SIZE}, revision.layout.previewColor);
     x += PREVIEW_SIZE;

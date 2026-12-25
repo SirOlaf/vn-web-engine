@@ -173,7 +173,9 @@ export const ETE: HimorogiRevision = {
   resumesPages: true,
   loopsAllMusic: false,
   completion: {all: ROUTES},
-  epilogue: '02a_08000.s',
+  epilogue: {script: '02a_08000.s'},
+  extraHanging: '',
+  asksQuickLoad: true,
   voices: ['eri', 'suo', 'rik', 'ich', 'dal', 'chi', 'ner', 'yuz'],
   gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
@@ -190,6 +192,7 @@ export const ETE: HimorogiRevision = {
       hold: 4000,
       change: 1000,
       lastHold: 6000,
+      end: 5000,
     },
     other: {
       backgrounds: ['creditbase05'],
@@ -202,6 +205,7 @@ export const ETE: HimorogiRevision = {
       hold: 4600,
       change: 1500,
       lastHold: 7000,
+      end: 5000,
     },
   },
   startup: {
@@ -302,6 +306,7 @@ export const ETE: HimorogiRevision = {
     },
     previewColor: 0xf88a92,
     returnToTitle: 1500,
+    noticeStay: 1200,
     title: {
       items: {top: 124, pitch: 92, unlockedExtras: 6},
       logo: [
@@ -309,10 +314,17 @@ export const ETE: HimorogiRevision = {
         {name: 'flower01.png', x: 325, y: 50, order: 0},
         {name: 'title_logo.png', x: 234, y: 240, order: 2},
       ],
+      logoFade: 1800,
     },
     pressedExits: 'instead',
     music: {tracksTop: 104, exitTop: 360, controlsTop: 436},
-    endings: {perColumn: 5, exitTop: 250},
-    comics: {title: [104, 160, 117, 33], close: [222, 160, 38, 33]},
+    endings: {perColumn: 5, inset: 0, exitTop: 250},
+    comics: {
+      title: [104, 160, 117, 33],
+      close: [222, 160, 38, 33],
+      tops: [237, 292, 347],
+      perColumn: 3,
+      marksOpen: false,
+    },
   },
 };

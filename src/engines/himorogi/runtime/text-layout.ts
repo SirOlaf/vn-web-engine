@@ -19,8 +19,8 @@ const RUBY_MARK = 0x3c,
   RUBY_END = 0x3e,
   LINE_BREAK = 0x8190;
 
-/** Characters that may follow a full line instead of starting the next (0x10023B90). */
-const HANGING = new Set('、。！）」』☆♪？ぁぃぅぇぉゃゅょっァィゥェォャュョッ');
+/** Characters that may follow a full line instead of starting the next, in every volume (0x10023B90). */
+const HANGING = '、。！）」』☆♪？ぁぃぅぇぉゃゅょっァィゥェォャュョッ';
 
 /** Places a message character by character, with line breaks and ruby. */
 export class MessageLayout {
@@ -31,17 +31,21 @@ export class MessageLayout {
   private marks = 0;
   private rubyX = 0;
   private rubyY = 0;
+  private readonly vertical: boolean;
+  /** Where every column of vertical text starts. */
+  private readonly top: number;
   private readonly view: ByteView;
 
   constructor(
     private readonly bytes: Uint8Array,
-    private readonly vertical: boolean,
-    x = 0,
-    /** Where every column of vertical text starts. */
-    private readonly top = 0,
+    /** More characters that may follow a full line. */
+    private readonly extraHanging = '',
+    /** The first column on a page of vertical text. Without it, the text is horizontal. */
+    page?: {readonly x: number; readonly top: number},
   ) {
-    this.x = x;
-    this.y = top;
+    this.vertical = page !== undefined;
+    this.x = page?.x ?? 0;
+    this.y = this.top = page?.top ?? 0;
     this.view = new ByteView(bytes);
   }
 
@@ -76,7 +80,7 @@ export class MessageLayout {
       this.marks = 0;
     }
     if (this.lineBytes > LINE_BYTES) {
-      if (HANGING.has(String.fromCharCode(decodeCp932Code(this.code())))) this.place(placed);
+      if (this.hangs(String.fromCharCode(decodeCp932Code(this.code())))) this.place(placed);
       // A finished vertical page keeps its position for the following message.
       if (!this.vertical || !this.done) this.newLine();
       else this.lineBytes = 0;
@@ -91,6 +95,9 @@ export class MessageLayout {
     return placed;
   }
 
+  private hangs(character: string): boolean {
+    return HANGING.includes(character) || this.extraHanging.includes(character);
+  }
   /** Messages store every character in two bytes. */
   private code(): number {
     return this.index + 1 < this.bytes.length ? this.view.u16(this.index) : 0;

@@ -31,8 +31,7 @@ const SHEET_X = 1080,
 type Logo = HimorogiLayout['title']['logo'];
 /** Logo once the volume is finished. */
 const CLEARED_LOGO: Logo = [{name: 'title_logo2.png', x: 0, y: 0, order: 0}];
-const LOGO_FADE = 1800,
-  CLEARED_LOGO_FADE = 2000;
+const CLEARED_LOGO_FADE = 2000;
 /** A picture of the logo starts once the one before it has reached this opacity. */
 const LOGO_NEXT = 180;
 
@@ -71,9 +70,8 @@ export class TitleScreen implements Screen {
   ) {
     this.stage = new Stage(context, 1);
     this.logoAlphas = logo.map(() => (opening ? 0 : 255));
-    const {epilogue, layout} = context.revision;
-    const {top, pitch} = layout.title.items;
-    this.items = ITEM_EDGES.slice(0, epilogue && this.cleared ? 6 : 5).map((right, i) => {
+    const {top, pitch} = context.revision.layout.title.items;
+    this.items = ITEM_EDGES.slice(0, this.offersEpilogue ? 6 : 5).map((right, i) => {
       const y = pitch * i + top;
       return [ITEM_X, y, right, y + ITEM_HEIGHT - 1];
     });
@@ -84,6 +82,12 @@ export class TitleScreen implements Screen {
   private get offersExtras(): boolean {
     const {config, revision} = this.context;
     return config.opens(revision.unlocks.extras);
+  }
+  private get offersEpilogue(): boolean {
+    const {config, revision} = this.context;
+    const {epilogue} = revision;
+    if (!epilogue) return false;
+    return epilogue.unlock ? config.opens(epilogue.unlock) : this.cleared;
   }
   /** The chosen item leaves the title behind. */
   private get ends(): boolean {
@@ -139,7 +143,7 @@ export class TitleScreen implements Screen {
         if (this.hovered === EXIT) return {kind: 'quit'};
         return {
           kind: 'new-game',
-          script: this.hovered === EPILOGUE ? context.revision.epilogue : undefined,
+          script: this.hovered === EPILOGUE ? context.revision.epilogue?.script : undefined,
         };
     }
   }
@@ -151,7 +155,8 @@ export class TitleScreen implements Screen {
       return;
     }
     this.logoStarted ??= now;
-    const duration = this.cleared ? CLEARED_LOGO_FADE : LOGO_FADE;
+    const {logoFade} = this.context.revision.layout.title;
+    const duration = this.cleared ? CLEARED_LOGO_FADE : logoFade;
     const delay = Math.ceil((LOGO_NEXT * duration) / 255);
     const elapsed = now - this.logoStarted;
     this.logoAlphas = this.logo.map(({order}) =>

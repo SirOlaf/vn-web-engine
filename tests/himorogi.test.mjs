@@ -12,6 +12,7 @@ import {
   THUMBNAIL_WIDTH,
 } from '../dist/engines/himorogi/save-data.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {AUTOMNE} from '../dist/engines/himorogi/volumes/automne.js';
 import {ETE} from '../dist/engines/himorogi/volumes/ete.js';
 import {PRINTEMPS} from '../dist/engines/himorogi/volumes/printemps.js';
 import {ScriptSound} from '../dist/engines/himorogi/runtime/sound.js';
@@ -94,6 +95,7 @@ const op = {
   showWindow: () => [0x40, 4, 1, 0],
   movie: () => [0xb2, 8, 0, 0, ...u32(0)],
   credits: (version) => [0xb3, 4, 0, version],
+  ending: (number) => [0x3a, 4, number, 0],
   cleared: (flag) => [0x21, 4, flag, 0],
   complete: () => [0x57, 4, 0, 0],
   scene: (ms) => [0x14, 8, 0, 0, ...u32(ms)],
@@ -105,14 +107,14 @@ const op = {
   option: (text, target) => [0x1d, 8, ...u16(jis(text).length), ...u32(target), ...jis(text)],
 };
 
-/** Opcodes 72, 73, 74 and 75: a movement of slot 1 that is prepared, started and given up. */
+/** Opcodes 72, 73, 74 and 75: a movement of a slot that is prepared, started and given up. */
 const movement = {
-  from: (x, y, alpha, endless = 0) => [
-    ...[0x72, 20, 0, 1],
+  from: (x, y, alpha, endless = 0, slot = 1) => [
+    ...[0x72, 20, 0, slot],
     ...[x, y, 100, 100, alpha, endless, 0, 90].flatMap(u16),
   ],
-  to: (x, y, alpha, ms, easing = 3) => [
-    ...[0x73, 20, 1, easing],
+  to: (x, y, alpha, ms, easing = 3, slot = 1) => [
+    ...[0x73, 20, slot, easing],
     ...[x, y, 100, 100].flatMap(u16),
     ...u32(alpha),
     ...u32(ms),
@@ -166,20 +168,24 @@ const lines = (glyphs) => {
 };
 
 test('messages break after 22 characters and hang closing punctuation', () => {
-  const plain = new MessageLayout(encodeCp932('あ'.repeat(30)), false).rest();
+  const plain = new MessageLayout(encodeCp932('あ'.repeat(30))).rest();
   assert.deepEqual(
     lines(plain).map((line) => line.length - 1),
     [22, 8],
   );
   assert.equal(plain[22].y, 42);
-  const hanging = new MessageLayout(encodeCp932(`${'あ'.repeat(22)}。い`), false).rest();
+  const hanging = new MessageLayout(encodeCp932(`${'あ'.repeat(22)}。い`)).rest();
   assert.deepEqual(lines(hanging), [`|${'あ'.repeat(22)}。`, '|い']);
-  const forced = new MessageLayout(encodeCp932('あ＄い'), false).rest();
+  const forced = new MessageLayout(encodeCp932('あ＄い')).rest();
   assert.deepEqual(lines(forced), ['|あ', '|い']);
+  // Later volumes let more characters hang.
+  const quoted = encodeCp932(`${'あ'.repeat(22)}”い`);
+  assert.deepEqual(lines(new MessageLayout(quoted).rest())[1], '|”い');
+  assert.deepEqual(lines(new MessageLayout(quoted, '”》').rest())[1], '|い');
 });
 
 test('ruby is centred over its base text and does not advance the line', () => {
-  const placed = new MessageLayout(encodeCp932('<漢字<かんじ>だ'), false).rest();
+  const placed = new MessageLayout(encodeCp932('<漢字<かんじ>だ')).rest();
   const ruby = placed.filter(({size}) => size === 12);
   assert.deepEqual(
     ruby.map((glyph) => [character(glyph), glyph.x, glyph.y]),
@@ -200,7 +206,7 @@ test('ruby is centred over its base text and does not advance the line', () => {
 });
 
 test('vertical pages write columns from right to left', () => {
-  const placed = new MessageLayout(encodeCp932('あ'.repeat(23)), true, 1200, 0).rest();
+  const placed = new MessageLayout(encodeCp932('あ'.repeat(23)), '', {x: 1200, top: 0}).rest();
   assert.deepEqual([placed[1].x, placed[1].y], [1200, 24]);
   assert.deepEqual([placed[22].x, placed[22].y], [1158, 0]);
 });
@@ -257,6 +263,8 @@ const SECOND = {
   titleMusic: REVISION.titleMusic,
   samples: {first: samples('sample'), cleared: samples('later')},
 };
+/** A volume that loads the quick save without asking, and whose comics speak. */
+const THIRD = {...AUTOMNE, ...NAMES, titleMusic: REVISION.titleMusic, samples: SECOND.samples};
 
 /** Runs scripts in a host without output. `step` advances native frames. */
 async function play(
@@ -279,7 +287,10 @@ async function play(
       height,
       text: '',
       clear: () => (made.text = ''),
-      add: (glyph) => (made.text += character(glyph)),
+      add: (glyph) => {
+        made.text += character(glyph);
+        made.last = glyph;
+      },
     };
     layers.push(made);
     return made;
@@ -338,10 +349,12 @@ async function play(
     game.input.release();
     await step(1);
   };
-  /** Advances until `done`, which has to happen within `seconds`. */
+  /** Advances until `done`, which has to happen within `seconds`, and returns the frames it took. */
   const until = async (done, seconds = 20) => {
-    for (let i = 0; i < seconds * 55 && !done(); i++) await step(1);
+    let frames = 0;
+    for (; frames < seconds * 55 && !done(); frames++) await step(1);
     assert.ok(done(), `still ${JSON.stringify(game.snapshot())}`);
+    return frames;
   };
   /** Loads the quick save, as the question after it is answered with yes. */
   const quickLoad = async () => {
@@ -923,10 +936,16 @@ test('quick loading asks first and crossfades to the save', async () => {
   await run.click(...at.no);
   await run.until(() => run.screen() === null);
   assert.equal(run.game.snapshot().message, 8);
-  await run.quickLoad();
-  assert.equal(run.game.snapshot().message, 7);
+  await run.click(...at.quickLoad);
+  await run.step(30);
+  await run.click(...at.yes);
+  await run.until(() => run.game.snapshot().message === 7);
   await run.step(1);
   assert.ok(alphaOf(run, 'captured') > 200);
+  // A click ends the crossfade, and does not reach the message.
+  await run.click(500, 300);
+  assert.equal(alphaOf(run, 'captured'), undefined);
+  assert.deepEqual([run.screen(), run.game.snapshot().message], [null, 7]);
 });
 
 test('a page of vertical text comes back with all its messages', async () => {
@@ -1332,9 +1351,9 @@ test('a finger drags a picture that is larger than the screen', async () => {
   assert.equal(run.game.pans, false);
 });
 
-const sprite = (name, x) => [
-  ...[0x12, 4, 1, name.length, ...ascii(name)],
-  ...[0x13, 8, 1, 100, ...u16(x), ...u16(0)],
+const sprite = (name, x, slot = 1) => [
+  ...[0x12, 4, slot, name.length, ...ascii(name)],
+  ...[0x13, 8, slot, 100, ...u16(x), ...u16(0)],
 ];
 
 test('a moving sprite rounds its centre, also when its left edge is off the screen', () => {
@@ -1476,6 +1495,7 @@ test('a fast-forward shows the page of vertical text it stopped on', async () =>
 
 /** Buttons that only the second volume has, or has in another place. */
 const summer = {
+  backlog: [680, 709],
   forward: [840, 709],
   rewind: [887, 709],
   extras: [1150, 430],
@@ -1715,7 +1735,7 @@ test('a finished volume offers its epilogue', async () => {
   for (const flag of SECOND.completion.all.slice(1)) config.setCleared(flag);
   const finish = {
     'start.s': [...op.complete(), ...op.cleared(1), ...op.complete(), ...op.end()],
-    [SECOND.epilogue]: op.message('ああ'),
+    [SECOND.epilogue.script]: op.message('ああ'),
   };
   config.recordCompletion(SECOND);
   assert.equal(config.hasFinished(SECOND), false);
@@ -1726,7 +1746,46 @@ test('a finished volume offers its epilogue', async () => {
   for (let i = 0; i < 3; i++) await run.click(100, 100);
   await run.click(1150, 610);
   await run.until(() => run.game.snapshot().mode === 'message');
-  assert.equal(run.game.snapshot().script, SECOND.epilogue);
+  assert.equal(run.game.snapshot().script, SECOND.epilogue.script);
+});
+
+test('a volume offers its epilogue once finished, or for clear flags of its own', async () => {
+  const offers = async (revision, flags, finished = false) => {
+    const {script} = revision.epilogue;
+    const config = new HimorogiConfig();
+    for (const flag of flags) config.setCleared(flag);
+    if (finished) config.recordCompletion(revision);
+    const scripts = {...STORY, [script]: op.message('ああ')};
+    const run = await play(scripts, {config, revision, opening: true});
+    await run.until(() => run.screen() === 'title', 30);
+    for (let i = 0; i < 3; i++) await run.click(100, 100);
+    await run.click(1150, 610);
+    await run.step(600);
+    return run.game.snapshot().script === script;
+  };
+  assert.equal(await offers(SECOND, [1, 2, 3, 4, 5]), false);
+  assert.equal(await offers(SECOND, [1, 2, 3, 4, 5], true), true);
+  assert.equal(await offers(THIRD, [1], true), false);
+  assert.equal(await offers(THIRD, [1, 2, 3, 4], true), true);
+});
+
+test('the message window and the backlog let the characters of a volume hang', async () => {
+  /** Where the text layers place the character after a line that ends with `mark`. */
+  const next = async (mark) => {
+    const text = `${'あ'.repeat(22)}${mark}い`;
+    const run = await play(
+      {'start.s': [...op.window(0), ...op.showWindow(), ...op.message(text)]},
+      {revision: THIRD},
+    );
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.step(200);
+    await run.click(...summer.backlog);
+    await run.until(() => run.screen() === 'backlog');
+    return run.layers.filter((made) => made.text.endsWith('い')).map(({last: {x, y}}) => [x, y]);
+  };
+  const places = await next('。');
+  assert.equal(places.length, 2);
+  assert.deepEqual(await next('”'), places);
 });
 
 test('an ending is played again by itself, and the endings follow', async () => {
@@ -1767,4 +1826,150 @@ test('an ending is played again by itself, and the endings follow', async () => 
   await left.step(100);
   await left.click(...at.yes);
   await left.until(() => left.screen() === 'endings');
+});
+
+/** Opcodes BF and C0: the movements of the listed slots begin or end. */
+const listed = (opcode, ...slots) => [
+  opcode,
+  8,
+  slots.length,
+  ...slots,
+  ...Array(5 - slots.length).fill(0),
+];
+
+test('a script starts and ends the movements of single sprites', async () => {
+  const script = {
+    'start.s': [
+      ...sprite('suo.png', 640),
+      ...sprite('mayuri.png', 640, 2),
+      ...op.scene(1),
+      ...movement.from(640, 0, 255),
+      ...movement.to(640, 0, 55, 1000),
+      ...movement.from(640, 0, 255, 0, 2),
+      ...movement.to(640, 0, 55, 1000, 3, 2),
+      ...listed(0xbf, 1),
+      ...op.wait(500),
+      ...listed(0xbf, 2),
+      ...listed(0xc0, 1),
+      ...op.wait(60000),
+    ],
+  };
+  const run = await play(script, {revision: THIRD});
+  const alphas = () => ['suo', 'mayuri'].map((name) => alphaOf(run, `fgimage/${name}.png`));
+  await run.until(() => run.game.snapshot().mode === 'wait');
+  await run.step(20);
+  const [moving, still] = alphas();
+  assert.ok(moving < 255 && moving > 55);
+  assert.equal(still, 255);
+  await run.step(12);
+  // The first is at the end of its movement, where it is shown in full, and the second has begun.
+  const [ended, begun] = alphas();
+  assert.equal(ended, 255);
+  assert.ok(begun < 255 && begun > 55);
+});
+
+test('the options of a saved choice appear with it', async () => {
+  const run = await play(QUESTIONS, {revision: THIRD});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().mode === 'choice');
+  await run.step(2);
+  await run.click(...at.quickSave);
+  await run.click(300, 220);
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickLoad);
+  await run.until(() => alphaOf(run, 'captured') !== undefined);
+  assert.ok(alphaOf(run, 'captured') > 200);
+  assert.equal(alphaOf(run, 'system/select_p.png'), 255);
+  await run.until(() => run.screen() === null);
+  await run.click(300, 220);
+  await run.until(() => run.game.snapshot().mode === 'message');
+});
+
+test('a quick load shows a notice instead of a question where a volume has one', async () => {
+  const run = await play(STORY, {revision: THIRD});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...at.quickSave);
+  // It grows and shrinks for 0.3 s and stays for 0.8 s.
+  const lasts = (frames) => assert.ok(Math.abs(frames / 55 - 1.4) < 0.1, `${frames / 55} s`);
+  lasts(await run.until(() => alphaOf(run, 'system/q_save_menu.png') === undefined));
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().message === 8);
+  await run.click(...at.quickLoad);
+  assert.equal(run.screen(), 'quick-load');
+  await run.step(25);
+  assert.equal(alphaOf(run, 'system/q_save_menu.png'), 255);
+  assert.equal(run.game.snapshot().message, 8);
+  // Nothing reacts to the player until the save is there.
+  await run.click(500, 300);
+  assert.equal(run.game.snapshot().message, 8);
+  lasts(28 + (await run.until(() => run.game.snapshot().message === 7)));
+  await run.step(1);
+  assert.ok(alphaOf(run, 'captured') > 200);
+  await run.until(() => run.screen() === null, 0.6);
+  assert.equal(run.game.snapshot().message, 7);
+});
+
+test('the credits of an ending can be skipped once that ending is cleared', async () => {
+  const script = {'start.s': [...op.ending(3), ...op.credits(3), ...op.end()]};
+  const show = async (...flags) => {
+    const config = new HimorogiConfig();
+    for (const flag of flags) config.setCleared(flag);
+    const run = await play(script, {config, revision: THIRD});
+    await run.step(4);
+    assert.equal(run.game.snapshot().mode, 'credits');
+    run.game.input.press('left');
+    await run.step(4);
+    return run;
+  };
+  assert.ok((await show(3)).ended());
+  const run = await show(1, 2, 4);
+  assert.equal(run.game.snapshot().mode, 'credits');
+  // The music fades out on the last page. Everything turns white and stays so for a second.
+  const volumes = [];
+  const {bgm} = run.game;
+  const {fadeOut} = bgm;
+  bgm.fadeOut = (now, ms) => (volumes.push(ms), fadeOut.call(bgm, now, ms));
+  const toLastPage = await run.until(() => volumes.length > 0, 160);
+  assert.deepEqual(volumes, [9500]);
+  assert.equal(alphaOf(run, 'system/credit15_a.png'), 255);
+  const white = () => run.drawn.some((call) => `${call}` === `fill,${0xffffff},255`);
+  const toWhite = await run.until(white, 160);
+  const whiteFrames = await run.until(run.ended, 160);
+  assert.ok(Math.abs(whiteFrames / 55 - 1) < 0.1);
+  const frames = toLastPage + toWhite + whiteFrames;
+  // An opening, 15 pages, 14 holds and exits, the last hold, the closing and the white.
+  const seconds = 2 + 15 * 1.5 + 14 * (6.5 + 1.5) + 10 + 4.5 + 1;
+  assert.ok(Math.abs(frames / 55 - seconds) < 2, `${frames / 55} s instead of ${seconds} s`);
+});
+
+test('music that fades in loops as the music before it', async () => {
+  const fading = (name) => [0x25, 12, 1, 0, ...u32(500), name.length, 0, 0, 0, ...ascii(name)];
+  const run = await play(
+    {'start.s': [...music('one', 1), ...fading('two'), ...op.wait(60000)]},
+    {revision: THIRD},
+  );
+  await run.step(5);
+  assert.ok(run.log.includes('+bgm/two.ogg loop'));
+});
+
+test('the characters of a comic speak', async () => {
+  const config = new HimorogiConfig();
+  for (const {flag} of THIRD.endings) config.setCleared(flag);
+  const run = await openExtra(3, {config, revision: THIRD, extras: summer.extras});
+  assert.equal(run.screen(), 'comics');
+  const [[, [first]]] = THIRD.comicVoices;
+  const [left, top] = first.area;
+  const speak = () => run.click(left + 5, top + 5);
+  // Without a comic there is nothing to hear.
+  await speak();
+  assert.ok(!run.log.some((entry) => entry.startsWith('+voice')));
+  await run.click(100, 225);
+  await run.click(710, 100);
+  await speak();
+  assert.equal(run.log.at(-1), `+voice/${first.voice}.ogg`);
+  // The next panel ends the line.
+  await run.click(710, 100);
+  assert.ok(run.log.includes(`-voice/${first.voice}.ogg`));
 });

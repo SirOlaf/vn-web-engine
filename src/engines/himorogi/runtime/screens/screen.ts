@@ -32,8 +32,8 @@ export type ScreenAction =
   /** Ends a replay in front of black. */
   | {readonly kind: 'endings'}
   /**
-   * Restores a save below this screen, which then fades out by itself, or crossfades to it and
-   * removes the screen.
+   * Restores a save below this screen, which then fades out by itself, or removes the screen and
+   * crossfades to the save. The scenario goes on after the crossfade.
    */
   | {readonly kind: 'restore'; readonly state: ScenarioState; readonly crossfade?: number}
   | {readonly kind: 'quit'};
@@ -66,6 +66,8 @@ export interface ScreenContext {
     refreshVolume(): void;
   };
   readonly voice: {
+    /** Plays a line with the volume of its character. */
+    say(name: string): void;
     play(name: string, volume: number): void;
     setVolume(volume: number): void;
     ended(): boolean;

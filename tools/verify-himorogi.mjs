@@ -280,7 +280,7 @@ console.log(
 // Scripts that are played by themselves: the epilogue, and the endings the player has reached.
 let alone = 0;
 for (const [action, script] of [
-  ['new-game', revision.epilogue],
+  ['new-game', revision.epilogue?.script],
   ...revision.endings.map(({replay}) => ['replay', replay]),
 ]) {
   if (!script) continue;

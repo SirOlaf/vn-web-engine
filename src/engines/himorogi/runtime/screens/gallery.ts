@@ -2,18 +2,20 @@ import type {HimorogiImage} from '../host.js';
 import type {GalleryButtons} from '../../revision.js';
 import {blit, PageScreen, type Rect, type ScreenContext} from './screen.js';
 
-const TITLE_AREA: Rect = [1041, 650, 1158, 685],
-  CLOSE_AREA: Rect = [1194, 650, 1231, 685];
+/** Upper edge of the buttons on most pages. */
+const BUTTON_Y = 650;
 
-/** Both buttons in the place and size most pages have them. */
-export const exitButtons = (y: number): GalleryButtons => ({
-  title: [0, y, 117, 35],
-  close: [120, y, 37, 35],
+/** Both buttons in the size most pages have them, from a row of the page's picture. */
+export const exitButtons = (sourceY: number, y?: number): GalleryButtons => ({
+  title: [0, sourceY, 117, 35],
+  close: [120, sourceY, 37, 35],
+  y,
 });
 
 /** A page of the extras: it returns to their menu, or straight to the title. */
 export abstract class GalleryScreen extends PageScreen {
   private hoveredExit: 'title' | 'close' | null = null;
+  private readonly areas: {readonly title: Rect; readonly close: Rect};
 
   protected constructor(
     context: ScreenContext,
@@ -24,6 +26,8 @@ export abstract class GalleryScreen extends PageScreen {
     private readonly showsPressed = true,
   ) {
     super(context, base, 1500, 1500);
+    const {y = BUTTON_Y} = buttons;
+    this.areas = {title: [1041, y, 1158, y + 35], close: [1194, y, 1231, y + 35]};
   }
 
   /**
@@ -31,11 +35,11 @@ export abstract class GalleryScreen extends PageScreen {
    * on one of them.
    */
   protected updateExit(): boolean {
-    const {context} = this;
+    const {context, areas} = this;
     const {input} = context;
-    this.hoveredExit = input.inside(TITLE_AREA)
+    this.hoveredExit = input.inside(areas.title)
       ? 'title'
-      : input.inside(CLOSE_AREA)
+      : input.inside(areas.close)
         ? 'close'
         : null;
     if (input.right) this.hoveredExit = 'close';
@@ -50,7 +54,7 @@ export abstract class GalleryScreen extends PageScreen {
     const {context, parts, hoveredExit} = this;
     if (!hoveredExit) return;
     const [x, y, width, height] = this.buttons[hoveredExit];
-    const area = hoveredExit === 'title' ? TITLE_AREA : CLOSE_AREA;
+    const area = this.areas[hoveredExit];
     const replaced = context.revision.layout.pressedExits === 'instead';
     if (!replaced || !this.leaving) blit(context, parts, area, width, height, x, y, this.alpha);
     if (this.flashing && (replaced || this.showsPressed))

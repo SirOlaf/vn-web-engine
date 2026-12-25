@@ -45,7 +45,6 @@ export class BacklogScreen extends PageScreen {
     base: HimorogiImage,
     private readonly parts: HimorogiImage,
     backlog: Backlog,
-    private readonly playVoice: (line: BacklogLine) => void,
   ) {
     super(context, base, 1000, 1000);
     this.lines = backlog.lines;
@@ -57,13 +56,9 @@ export class BacklogScreen extends PageScreen {
     context.voice.stop();
   }
 
-  static async load(
-    context: ScreenContext,
-    backlog: Backlog,
-    playVoice: (line: BacklogLine) => void,
-  ): Promise<BacklogScreen> {
+  static async load(context: ScreenContext, backlog: Backlog): Promise<BacklogScreen> {
     const [base, parts] = await screenPictures(context.host, 'backlog_base.png', 'backlog_p.png');
-    return new BacklogScreen(context, base, parts, backlog, playVoice);
+    return new BacklogScreen(context, base, parts, backlog);
   }
 
   private get lastTop(): number {
@@ -72,6 +67,7 @@ export class BacklogScreen extends PageScreen {
 
   private write(): void {
     this.ruby.clear();
+    const {extraHanging} = this.context.revision;
     this.rows.forEach((layer, row) => {
       layer.clear();
       const line = this.lines[this.top + row];
@@ -82,7 +78,7 @@ export class BacklogScreen extends PageScreen {
         return;
       }
       for (const glyph of layoutLine(line.name, 16, 8)) layer.add(glyph, 0);
-      for (const {x, y, ...glyph} of new MessageLayout(line.text, false).rest()) {
+      for (const {x, y, ...glyph} of new MessageLayout(line.text, extraHanging).rest()) {
         const left = x + TEXT_X,
           top = y + TEXT_Y;
         if (glyph.size === RUBY_SIZE)
@@ -104,7 +100,7 @@ export class BacklogScreen extends PageScreen {
       const line = this.lines[this.top + this.hoveredVoice];
       input.clear();
       if (this.hovered >= 0) this.scroll(SCROLL_LINES[this.hovered]!);
-      else if (this.hoveredVoice >= 0 && line?.voice) this.playVoice(line);
+      else if (this.hoveredVoice >= 0 && line?.voice) context.voice.say(line.voice);
       else if (this.closing) return this.cancel();
     } else if (input.right) {
       input.clear();

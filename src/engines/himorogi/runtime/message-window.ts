@@ -118,13 +118,14 @@ export class MessageWindow {
   }
 
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
+    const {extraHanging, layout} = this.revision;
     if (this.style) {
       this.page.push(message);
-      return new MessageLayout(message, true, this.pageX, this.revision.layout.pageTop);
+      return new MessageLayout(message, extraHanging, {x: this.pageX, top: layout.pageTop});
     }
     this.clearText();
     this.writeName(name);
-    return new MessageLayout(message, false);
+    return new MessageLayout(message, extraHanging);
   }
   write(glyphs: readonly PlacedGlyph[]): void {
     for (const glyph of glyphs)
@@ -140,7 +141,7 @@ export class MessageWindow {
   showText(message: Uint8Array, name: Uint8Array): void {
     this.clearText();
     this.writeName(name);
-    this.write(new MessageLayout(message, false).rest());
+    this.write(new MessageLayout(message, this.revision.extraHanging).rest());
   }
   /**
    * Shows the messages of a loaded save again; returns the layout of the latest. The name is two

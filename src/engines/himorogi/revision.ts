@@ -1,5 +1,6 @@
 import {sha256} from '../../core/sha256.js';
 import type {SaveLayout} from './save-data.js';
+import {AUTOMNE} from './volumes/automne.js';
 import {ETE} from './volumes/ete.js';
 import {PRINTEMPS} from './volumes/printemps.js';
 
@@ -19,6 +20,13 @@ export interface HimorogiCredits {
   readonly hold: number;
   readonly change: number;
   readonly lastHold: number;
+  /** Everything fades to white, which may stay before the script continues. */
+  readonly end: number;
+  readonly white?: number;
+  /** The music fades out for so long once the last page is there. */
+  readonly musicFade?: number;
+  /** The clear flag opcode 3A named last allows skipping them, instead of flag 1. */
+  readonly skippedByEnding?: true;
 }
 
 /** Clear flags that open something: every one of them, or any. */
@@ -54,9 +62,16 @@ export interface GalleryButtons {
   /** "Return to the title", lit. The pressed picture is 36 pixels below. */
   readonly title: PictureArea;
   readonly close: PictureArea;
+  /** Upper edge of the buttons on the screen, where it is not that of the other pages. */
+  readonly y?: number;
+}
+/** A place of a comic's panel that plays a line: left, top, right and bottom. */
+export interface ComicVoice {
+  readonly voice: string;
+  readonly area: readonly [number, number, number, number];
 }
 
-/** Where a volume draws what the volumes place differently. */
+/** How the screens of a volume look: places, colours and durations. */
 export interface HimorogiLayout {
   /** First character of a column on a page of vertical text. */
   readonly pageTop: number;
@@ -69,6 +84,8 @@ export interface HimorogiLayout {
   readonly previewColor: number;
   /** Crossfade from the settings or the extras to the title. */
   readonly returnToTitle: number;
+  /** How long the bubbles of a quick save and a quick load stay at their full size. */
+  readonly noticeStay: number;
   readonly title: {
     /** The row of `title_parts.png` that shows the extras as available is the last value. */
     readonly items: {readonly top: number; readonly pitch: number; readonly unlockedExtras: number};
@@ -79,6 +96,8 @@ export interface HimorogiLayout {
       readonly y: number;
       readonly order: number;
     }[];
+    /** How long each of them fades in. */
+    readonly logoFade: number;
   };
   /**
    * The pressed picture of a button that leaves a page of the extras lights up over the lit
@@ -90,8 +109,22 @@ export interface HimorogiLayout {
     readonly exitTop: number;
     readonly controlsTop: number;
   };
-  readonly endings: {readonly perColumn: number; readonly exitTop: number};
-  readonly comics: GalleryButtons;
+  readonly endings: {
+    readonly perColumn: number;
+    /** From the edge of a name to the area that reacts to the pointer. */
+    readonly inset: number;
+    readonly exitTop: number;
+    /** Upper edge of the exit buttons on the screen, where it is not that of the other pages. */
+    readonly exitScreenY?: number;
+  };
+  readonly comics: GalleryButtons & {
+    /** Upper edges of the names. */
+    readonly tops: readonly number[];
+    /** Rows of lit names in the picture of the page. */
+    readonly perColumn: number;
+    /** The name of the comic that is shown stays lit. */
+    readonly marksOpen: boolean;
+  };
 }
 
 /**
@@ -114,13 +147,20 @@ export interface HimorogiRevision {
   readonly resumesPages: boolean;
   /** Opcode 22 has no flag for music that plays once. */
   readonly loopsAllMusic: boolean;
+  /** Characters that may follow a full line, besides those of every volume. */
+  readonly extraHanging: string;
+  /** A question precedes a quick load. Otherwise a bubble like that of a quick save does. */
+  readonly asksQuickLoad: boolean;
   /**
    * The clear flags that finish the volume, which changes the logos and the title. Opcode 57
    * tests them. Without them, clear flag 1 has this meaning.
    */
   readonly completion?: HimorogiUnlock;
-  /** A script the title offers once the volume is finished. */
-  readonly epilogue?: string;
+  /**
+   * The script of the title's sixth item, and what has to be cleared for it to appear. Without
+   * `unlock`, that is a finished volume.
+   */
+  readonly epilogue?: {readonly script: string; readonly unlock?: HimorogiUnlock};
   /** Voice file prefixes in the order of the configuration's character volumes. */
   readonly voices: readonly string[];
   /** Upper bounds of variable 100 for each picture of the lily gauge (0x1006DFA0). */
@@ -130,7 +170,10 @@ export interface HimorogiRevision {
   /** Gallery pictures: up to ten variants of each (0x1006E160). */
   readonly pictures: readonly (readonly string[])[];
   /** Version 3 of opcode B3 plays the other credits, where a volume has them. */
-  readonly credits: {readonly main: HimorogiCredits; readonly other?: HimorogiCredits};
+  readonly credits: {
+    readonly main: HimorogiCredits;
+    readonly other?: HimorogiCredits;
+  };
   /** Pictures shown before the title, at first and once the volume is finished. */
   readonly startup: {
     readonly first: readonly string[];
@@ -157,6 +200,8 @@ export interface HimorogiRevision {
   readonly endings: readonly {readonly flag: number; readonly replay?: string}[];
   /** Comments of the cast in the extras (0x1006DCF8), which open with every picture seen. */
   readonly comments: readonly string[];
+  /** What the comics say, by comic and panel. */
+  readonly comicVoices?: readonly (readonly (readonly ComicVoice[])[])[];
   /** What has to be cleared for the extras and their pages. */
   readonly unlocks: {
     readonly extras: HimorogiUnlock;
@@ -171,13 +216,13 @@ export interface HimorogiRevision {
 const REVISIONS: Readonly<Record<string, HimorogiRevision>> = {
   '92a12ed2a15fbd7d': PRINTEMPS,
   c3d92deec620c091: ETE,
+  '905cf989b46faba0': AUTOMNE,
 };
 
 export const HIMOROGI_REVISIONS: readonly HimorogiRevision[] = Object.values(REVISIONS);
 
 /** Volumes whose engine revision is documented but not implemented. */
 const KNOWN: Readonly<Record<string, string>> = {
-  '905cf989b46faba0': 'FLOWERS -Le volume sur automne-',
   db233fb6c9f4edc3: 'FLOWERS -Le volume sur hiver-',
 };
 

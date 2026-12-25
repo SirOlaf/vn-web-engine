@@ -25,18 +25,19 @@ The archive and script readers are in `src/formats/himorogi/`.
 
 ## State
 
-_Printemps_ and _Été_ are complete: the logos and the title, the scenario with its music, voices, movie, credits
-and choices, saving and loading with the quick save, the backlog, the settings with the volumes of the
-characters, the exit menu, and the extras with pictures, music, voices, comics and endings. _Été_ also has the button
-that returns to earlier choices, replays of its endings and its second credits.
+_Printemps_, _Été_ and _Automne_ are complete: the logos and the title, the scenario with its music,
+voices, movie, credits and choices, saving and loading with the quick save, the backlog, the
+settings with the volumes of the characters, the exit menu, and the extras with pictures, music,
+voices, comics and endings. The later two also have the button that returns to earlier choices,
+replays of their endings and second credits, and the comics of _Automne_ speak.
 
 Saves and `config.dat` can be imported and exported, and are interchangeable with the original in both
 directions.
 
 Not implemented:
 
-- _Automne_ and _Hiver_. Their revisions are recognized and refused with a message. An opcode that no
-  supported volume uses stops the game and names its position.
+- _Hiver_. Its revision is recognized and refused with a message. An opcode that no supported volume uses
+  stops the game and names its position.
 
 To add a screen, map its mode in `Script.dll` first, extend the documentation, and give it a class
 like `ChoiceScreen` that `game.ts` updates and draws. To add a volume, add its data to `volumes/` and
@@ -54,17 +55,17 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
   from before loading, which marks a wrong message as read and can show a wrong colour; here they are
   taken from the script before the saved position. A sound of the second channel that does not loop is
   not started again.
-- A save of _Été_ does not hold the backlogs of the choices taken. After loading, returning to a choice
+- A save of _Été_ or _Automne_ does not hold the backlogs of the choices taken. After loading, returning to a choice
   empties the backlog in the original and removes the speaker's name from the window; here the backlog
   is cut where the choice was. The music returns with its full volume.
-- In _Été_, a fast-forward that passes a movement moves all other sprites to the left edge until the
+- In _Été_ and _Automne_, a fast-forward that passes a movement moves all other sprites to the left edge until the
   next scene. Here they keep their places. The original also puts sprites back where they were before
   a movement that ended by itself, and those of easing 4 at the lowest or highest point of their swing;
   here every sprite stands where its movement leaves it.
 - The original fills a page of vertical text with the latest lines of the backlog after a fast-forward or
   loading. Lines of opcode `3F` between its messages then appear on the page and push out the first
   ones. Here the page shows its own messages.
-- In _Été_, a second effect channel that the script has lowered returns at full volume after a
+- In _Été_ and _Automne_, a second effect channel that the script has lowered returns at full volume after a
   fast-forward or loading. Here it stays lowered, which Hiver's engine corrects too. Volume changes also
   apply to sounds that begin during a fast-forward and to music whose setting is at zero, and a save
   made during a change holds the level it leads to.

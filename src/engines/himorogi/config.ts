@@ -194,7 +194,7 @@ export class HimorogiConfig {
   isCleared(flag: number): boolean {
     return this.bytes[CLEAR_FLAGS + flag] === 1;
   }
-  /** The credits can be skipped, and the samples of the voices change. */
+  /** Clear flag 1. Rules for which a volume names no other condition test it. */
   get routeCleared(): boolean {
     return this.isCleared(1);
   }

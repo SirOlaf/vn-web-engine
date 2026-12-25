@@ -228,6 +228,12 @@ export class Scene {
     return name ? loadPicture(this.host, `${folder}/${name}`) : null;
   }
 
+  /** Has the pictures of a save loaded by the time it is restored. */
+  prefetch({background, face, sprites}: ChoiceState): void {
+    if (background) this.host.prefetchImage(`bgimage/${background}`);
+    for (const name of [face, ...sprites.map((sprite) => sprite.name)])
+      if (name) this.host.prefetchImage(`fgimage/${name}`);
+  }
   /** Loads the pictures of a save. Nothing on screen changes until they are applied. */
   async restore(state: ChoiceState, color: number | null): Promise<(now: number) => void> {
     const [background, face, ...sprites] = await Promise.all([

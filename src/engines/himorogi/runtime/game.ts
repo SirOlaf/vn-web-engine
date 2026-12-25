@@ -23,8 +23,8 @@ import {CreditsScreen} from './credits.js';
 import {loadPicture, type HimorogiHost, type HimorogiSound} from './host.js';
 import {HimorogiInput} from './input.js';
 import {MessageWindow} from './message-window.js';
-import {QuickSaveNotice} from './quick-save-notice.js';
-import {Scene} from './scene.js';
+import {Notice, QUICK_SAVED} from './notice.js';
+import {Scene, type Sprite} from './scene.js';
 import {BacklogScreen} from './screens/backlog.js';
 import {ComicsScreen} from './screens/comics.js';
 import {ConfigurationScreen} from './screens/configuration.js';
@@ -33,7 +33,7 @@ import {ExitScreen} from './screens/exit.js';
 import {ExtrasScreen} from './screens/extras.js';
 import {GraphicsScreen} from './screens/graphics.js';
 import {MusicScreen} from './screens/music.js';
-import {QuickLoadPrompt} from './screens/quick-load.js';
+import {QuickLoadFade, QuickLoadNotice, QuickLoadPrompt} from './screens/quick-load.js';
 import {
   endsEffects,
   titleTrack,
@@ -144,7 +144,9 @@ export class HimorogiGame {
   private history: ChoiceState[] = [];
   /** An ending is played again by itself (scene+432). */
   private replaying = false;
-  private readonly notice = new QuickSaveNotice();
+  /** The ending whose credits follow, set by opcode 3A. */
+  private ending = 0;
+  private readonly notice: Notice;
   /** The game has begun, so the configuration holds what was stored and may be written. */
   private begun = false;
   private quickSaved = false;
@@ -157,6 +159,7 @@ export class HimorogiGame {
   ) {
     this.scene = new Scene(host, revision.independentMovements);
     this.window = new MessageWindow(host, config, revision);
+    this.notice = new Notice(QUICK_SAVED, revision.layout.noticeStay);
     this.bgm = new SoundChannel(host);
     this.effects = [new SoundChannel(host), new SoundChannel(host)];
     this.context = this.screenContext();
@@ -222,7 +225,7 @@ export class HimorogiGame {
     this.stopVoice();
     for (const effect of this.effects) effect.reset();
     this.shake = null;
-    this.message = this.chapter = 0;
+    this.message = this.chapter = this.ending = 0;
     this.lastMessage = this.name = EMPTY;
     this.voiceName = '';
     this.resumedLoop = null;
@@ -241,6 +244,7 @@ export class HimorogiGame {
     this.now = now;
     this.input.sample();
     this.cancelModes();
+    this.notice.update(now);
     for (const sprite of this.scene.sprites)
       sprite.updateTween(now, this.input.control || this.config.skipEffects || this.skipping);
     this.bgm.update(now, this.config.bgmVolume);
@@ -276,7 +280,7 @@ export class HimorogiGame {
           (this.mode.kind === 'click' && this.mode.icon))
       )
         this.window.drawWaitIcon(this.now);
-      if (this.notice.shown) this.notice.draw(canvas, this.window.noticePicture, this.now);
+      this.notice.draw(canvas, this.window.noticePicture);
     }
     if (this.mode.kind === 'credits') this.mode.screen.draw();
     for (const screen of this.screens) screen.draw();
@@ -427,7 +431,7 @@ export class HimorogiGame {
         return;
       }
       case 'credits':
-        if (!mode.screen.update(input, this.now, config.routeCleared, config.skipEffects)) return;
+        if (!mode.screen.update(this.now)) return;
         this.bgm.stop();
         this.mode = SCRIPT;
         return;
@@ -605,6 +609,7 @@ export class HimorogiGame {
         refreshVolume: () => this.bgm.setVolume(config.bgmVolume),
       },
       voice: {
+        say: (name) => this.playVoice(name),
         play: (name, volume) => this.startVoice(name, volume),
         setVolume: (volume) => this.voice?.setVolume(volume),
         ended: () => this.voice?.ended() ?? false,
@@ -671,7 +676,7 @@ export class HimorogiGame {
       case 'configuration':
         return ConfigurationScreen.load(context, overTitle);
       case 'backlog':
-        return BacklogScreen.load(context, this.backlog, ({voice}) => this.playVoice(voice));
+        return BacklogScreen.load(context, this.backlog);
       case 'exit':
         return ExitScreen.load(context, this.replaying);
       case 'extras':
@@ -797,11 +802,17 @@ export class HimorogiGame {
       this.host.readSave(saveFileName(QUICK_SLOT)).then(
         (bytes) => {
           const save = bytes && decodeSave(bytes, this.revision.save);
-          if (save)
-            this.screens.push(
-              new QuickLoadPrompt(this.context, this.window.noticePicture, save.state),
-            );
-          else this.quickSaved = false;
+          if (!save) {
+            this.quickSaved = false;
+            return;
+          }
+          const {context, revision, window} = this;
+          this.scene.prefetch(save.state);
+          this.screens.push(
+            revision.asksQuickLoad
+              ? new QuickLoadPrompt(context, window.noticePicture, save.state)
+              : new QuickLoadNotice(context, window.noticePicture, save.state, this.now),
+          );
         },
         (error: unknown) => this.tellFailure('The save could not be loaded', error),
       ),
@@ -831,7 +842,7 @@ export class HimorogiGame {
     // The canvas still shows the frame before the save.
     if (crossfade !== undefined) {
       this.beginCrossfade(crossfade);
-      this.screens.length = 0;
+      this.screens.splice(0, this.screens.length, new QuickLoadFade(this.context));
     } else this.screens.splice(0, this.screens.length - 1);
     this.reset();
     show(this.now);
@@ -869,7 +880,7 @@ export class HimorogiGame {
       this.choicePosition = state.position;
       this.options = [...state.options];
       this.window.showText(state.message, this.backlog.last?.name ?? EMPTY);
-      this.showChoice(state.choice);
+      this.showChoice(state.choice, true);
     }
     this.prefetch(this.position);
   }
@@ -1054,7 +1065,8 @@ export class HimorogiGame {
       case 0x22:
       case 0x25: {
         this.bgm.name = decodeCp932(text);
-        this.bgmLoops = this.revision.loopsAllMusic || a.u8(3) === 1;
+        // 25 has the flag too, but the engine takes that of the latest 22 (0x1001F290 of Automne).
+        if (record.opcode === 0x22) this.bgmLoops = this.revision.loopsAllMusic || a.u8(3) === 1;
         if (this.fastForward) return next;
         this.playBgm(this.bgm.name, this.bgmLoops);
         if (record.opcode === 0x25) this.bgm.fadeIn(this.now, a.u32(4));
@@ -1108,6 +1120,7 @@ export class HimorogiGame {
         config.setFlag(a.u8(2), a.u8(3));
         return next;
       case 0x3a:
+        this.ending = a.u8(2);
         return next;
       case 0xb8:
         this.chapter = a.u8(3);
@@ -1163,12 +1176,15 @@ export class HimorogiGame {
         scene.sprites[a.u8(2)]?.tween.setEnd(a);
         return next;
       case 0x74:
-        for (const sprite of scene.sprites)
+      case 0xbf:
+        for (const sprite of record.opcode === 0xbf ? this.listedSprites(a) : scene.sprites)
           if (this.fastForward) sprite.passTween(this.now);
           else sprite.startTween(this.now);
         return next;
       case 0x75:
-        for (const sprite of scene.sprites) sprite.endTween();
+      case 0xc0:
+        for (const sprite of record.opcode === 0xc0 ? this.listedSprites(a) : scene.sprites)
+          sprite.endTween();
         return next;
       case 0x9c:
         this.preloadSprite(a.i8(2), decodeCp932(text));
@@ -1205,6 +1221,12 @@ export class HimorogiGame {
     throw new Error(
       `Opcode ${opcode.toString(16).padStart(2, '0')} at ${this.scriptName}:${offset} is not supported yet.`,
     );
+  }
+
+  /** The sprites whose slots opcodes BF and C0 name. */
+  private listedSprites(operands: ScriptRecord['operands']): readonly Sprite[] {
+    const {sprites} = this.scene;
+    return Array.from({length: operands.u8(2)}, (_, i) => sprites[operands.u8(3 + i)]!);
   }
 
   private compare(opcode: number, left: number, right: number): boolean {
@@ -1258,7 +1280,7 @@ export class HimorogiGame {
     );
   }
 
-  private showChoice(choice: number): void {
+  private showChoice(choice: number, ready = false): void {
     this.choice = choice;
     const state = this.revision.rewinds ? this.captureChoice(this.choicePosition) : null;
     const screen = new ChoiceScreen(
@@ -1268,6 +1290,7 @@ export class HimorogiGame {
       this.options,
       this.options.map((_, i) => this.config.isChosen(choice, i)),
       (name) => this.playSystem(name),
+      ready,
     );
     this.mode = {kind: 'choice', screen, state};
   }
@@ -1376,9 +1399,11 @@ export class HimorogiGame {
   private startCredits(version: number): void {
     const {main, other} = this.revision.credits;
     const credits = (version === 3 && other) || main;
+    const {config} = this;
+    const skippable = credits.skippedByEnding ? config.isCleared(this.ending) : config.routeCleared;
     this.bgm.stop();
     this.defer(
-      CreditsScreen.load(this.host, credits).then((screen) => {
+      CreditsScreen.load(this.context, credits, skippable).then((screen) => {
         this.playBgm(credits.music, false);
         this.mode = {kind: 'credits', screen};
       }),

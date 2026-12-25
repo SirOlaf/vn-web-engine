@@ -159,6 +159,7 @@ The counts are occurrences in Printemps, Été, Automne and Hiver scripts.
 | `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                                 |
 | `57`    | 0 5 4 2         | Write the configuration file; later volumes first record whether the volume is finished                    |
 | `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                              |
+| `3A`    | 0 0 4 3         | From Automne, `u8@2` is the ending whose [credits](#movies-and-credits) follow. Before, it has no effect   |
 | `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled. Ends a fast-forward until the opening has been seen    |
 | `BA`    | 10 12 12 9      | Stop fast-forwarding                                                                                       |
 
@@ -213,22 +214,22 @@ There are ten sprite slots, drawn in slot order.
 
 ### Sound
 
-| Op   | Counts              | Effect                                                              |
-| ---- | ------------------- | ------------------------------------------------------------------- |
-| `22` | 278 306 303 285     | Play BGM. From Été, `u8@3` is 1 to loop; Printemps always loops     |
-| `23` | 265 300 294 271     | Stop BGM                                                            |
-| `24` | 222 221 211 212     | Fade BGM out over `u32@4` ms                                        |
-| `25` | 0 0 1 0             | Play BGM, fading in over `u32@4` ms                                 |
-| `27` | 7269 5253 5814 5783 | Play a voice. The first three letters select the character volume   |
-| `2A` | 110 111 117 397     | Stop the voice if `u8@2` is set or auto mode is on                  |
-| `28` | 325 299 322 415     | Play sound effect channel `u8@2`; `u8@3` is 1 to loop               |
-| `29` | 34 125 148 204      | Stop channel `u8@2`                                                 |
-| `2C` | 11 32 45 45         | Fade channel `u8@2` out over `u32@4` ms                             |
-| `2D` | 1 18 12 7           | Play channel `u8@2`, fading in over `u32@4` ms; `u8@3` is 1 to loop |
-| `BB` | 0 21 10 41          | Lower BGM to `u8@3` percent over `u32@4` ms                         |
-| `BC` | 0 20 10 41          | Raise BGM to `u8@2` percent over `u32@4` ms                         |
-| `BD` | 0 17 10 8           | Lower channel 1 to `u8@3` percent over `u32@4` ms                   |
-| `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                   |
+| Op   | Counts              | Effect                                                                                         |
+| ---- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| `22` | 278 306 303 285     | Play BGM. From Été, `u8@3` is 1 to loop; Printemps always loops                                |
+| `23` | 265 300 294 271     | Stop BGM                                                                                       |
+| `24` | 222 221 211 212     | Fade BGM out over `u32@4` ms                                                                   |
+| `25` | 0 0 1 0             | Play BGM, fading in over `u32@4` ms. It loops if the latest `22` did (`0x1001F290` of Automne) |
+| `27` | 7269 5253 5814 5783 | Play a voice. The first three letters select the character volume                              |
+| `2A` | 110 111 117 397     | Stop the voice if `u8@2` is set or auto mode is on                                             |
+| `28` | 325 299 322 415     | Play sound effect channel `u8@2`; `u8@3` is 1 to loop                                          |
+| `29` | 34 125 148 204      | Stop channel `u8@2`                                                                            |
+| `2C` | 11 32 45 45         | Fade channel `u8@2` out over `u32@4` ms                                                        |
+| `2D` | 1 18 12 7           | Play channel `u8@2`, fading in over `u32@4` ms; `u8@3` is 1 to loop                            |
+| `BB` | 0 21 10 41          | Lower BGM to `u8@3` percent over `u32@4` ms                                                    |
+| `BC` | 0 20 10 41          | Raise BGM to `u8@2` percent over `u32@4` ms                                                    |
+| `BD` | 0 17 10 8           | Lower channel 1 to `u8@3` percent over `u32@4` ms                                              |
+| `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                                              |
 
 There are two sound effect channels. The percentages multiply the player's volume setting and change
 linearly. `23` returns the music to 100 percent and `29` channel 1. `BB` to `BE` do nothing without a
@@ -251,7 +252,7 @@ evidence for them.
 
 ### Unused or without effect
 
-`3A` stores nothing. `36` sets persistent flag `u8@2` to `u8@3`; flag 0 reveals the hidden ninth
+`36` sets persistent flag `u8@2` to `u8@3`; flag 0 reveals the hidden ninth
 character on the voice settings screen. `B8` sets the chapter `u8@3` (`scene+446`), the row of
 `system/chapter.png` that a save slot shows. Handlers with no occurrences in any volume include
 `33 48 59..5B 62..64 66..6B 6E 78 79 7B..7D 81 84 AE..B1 B5 B7 B9`. Among them, `B1` drives a
@@ -343,7 +344,8 @@ Mode 39 plays the credits. It replaces the music with `bgm/eds.ogg`, played once
 3. after pages 5 and 10 the picture fades to white in 2 s and the next background follows;
 4. page 16 stays for 10 s, then everything fades to white in 5 s and the script continues.
 
-Any button skips them once clear flag 1 is set.
+Any button skips them once clear flag 1 is set. In Automne, the sequence of mode 41 needs the clear flag
+of the ending that `3A` named instead (`0x10014770` of Automne).
 
 Version 3 of `B3` uses mode 41 instead, from Été. The sequence is the same with other pictures and
 times, given here for Été:
@@ -356,6 +358,16 @@ times, given here for Été:
 | Background appears    | 1.5 s                            | 2 s                        |
 | Page fades, stays     | 1 s, 4 s                         | 1 s, 4.6 s                 |
 | Last page stays, ends | 6 s, 5 s                         | 7 s, 5 s                   |
+
+Automne uses the same pictures with these times, and stays white for 1 s at the end:
+
+|                       | Mode 39       | Mode 41                                                         |
+| --------------------- | ------------- | --------------------------------------------------------------- |
+| Music                 | `eds`         | `bgm13a`, fading out for 9.5 s from when the last page is there |
+| Background appears    | 2 s           | 2 s                                                             |
+| Page fades, stays     | 1.5 s, 6.55 s | 1.5 s, 6.5 s                                                    |
+| Background changes    | 2 s           |                                                                 |
+| Last page stays, ends | 10 s, 5 s     | 10 s, 4.5 s                                                     |
 
 ## Text
 
@@ -383,7 +395,8 @@ line of `3F` is among them (`0x1002A560`).
 use it only with a page selected (**Checked**).
 
 When a line is full, one following character is still placed on it if it may not begin a
-line: `、。！？）」』☆♪` and small kana except `ヮ`, listed at `0x10023B90`.
+line: `、。！？）」』☆♪` and small kana except `ヮ`, listed at `0x10023B90`. From Automne, `”` and `》` may
+too (`0x10024730` of Automne).
 
 - `81 90` (`＄`) forces a line break. It is recognized only directly after a character: at the
   start of a message, after ruby, after another break or after a hanging character it would be
@@ -402,14 +415,14 @@ Auto mode waits for the voice to end, or `30 * (100 - autoSpeed)` ms without one
 stops at unread messages unless the player allows skipping them.
 
 The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255 in
-Printemps and Été.
+Printemps, Été and Automne.
 
 ## Screens
 
 These are from Printemps. The files in `src/engines/himorogi/runtime/screens/` hold the areas, picture
 offsets and durations of each screen, and name its handler; those that differ between volumes are in
-`src/engines/himorogi/volumes/`. The pictures were compared with those of the originals of Printemps
-and Été (**Checked**).
+`src/engines/himorogi/volumes/`. The pictures were compared with those of the originals of Printemps,
+Été and Automne (**Checked**).
 
 | Screen                    | Handler      | Pictures                                  |
 | ------------------------- | ------------ | ----------------------------------------- |
@@ -468,6 +481,24 @@ An ending that has been reached can be chosen from its list. Its script then run
 `02` is ignored, so the script ends with its `01`, and the buttons to fast-forward, save and load do
 nothing. The end, or the exit screen with pictures of its own, leads back to the list. It appears out
 of black in 1 s, and the music of the title begins again.
+
+### Screens of Automne
+
+The screens are those of Été with other pictures. What works differently:
+
+- **Finished volume**: `57` tests clear flag 1 only. The sixth item of the title begins `03a_08000.s` and
+  needs clear flags 1 to 4 instead (`0x1002EA70`).
+- **Title**: five pictures form the logo. Each fades in for 2 s.
+- **Extras**: the title opens them with any of flags 1 to 4. The endings need the same, pictures need
+  flag 1, music flag 3, and comics flags 1 to 8.
+- **Comics**: four of them, whose panels have up to three places that play a line of a character
+  (`0x10034E30`, `0x10035570`). The name of the comic that is shown stays lit.
+- **Endings**: the names react to the pointer 8 pixels inside their pictures, and the buttons that leave
+  the page are a pixel higher than elsewhere (`0x10031F70`).
+- **Quick load**: there is no question. A bubble at the button, like that of a quick save, precedes
+  a crossfade of 0.5 s (`0x1002BA10`). As after the question of the other volumes, the scenario
+  stands still until the crossfade ends, and the left button or Control ends it at once. Both
+  bubbles stay for 0.8 s instead of 1.2 s.
 
 ## Audio
 
@@ -531,7 +562,8 @@ solid colour and the loop flag of channel 1 are not in the file.
 
 From Été the name fields shrink to 128 bytes, except those of the backlog, so each volume needs its own
 layout. `SAVE` in `volumes/ete.ts` has the places of Été's (`0x10016C60` of Été). Saves written with
-it load in the original (**Checked**). The block contains more than that of Printemps:
+it load in the original (**Checked**). Automne has the same layout (`0x10017050` of Automne; **Checked** in
+both directions). The block contains more than that of Printemps:
 
 | Offset    | Type      | Content                                                                     |
 | --------- | --------- | --------------------------------------------------------------------------- |
@@ -574,12 +606,13 @@ A movement that was running starts over when it is loaded.
 About four fifths of Été's non-library `Script.dll` code matches Printemps at instruction
 level. Handler changes that alter behaviour:
 
-- **Été**: `BB` to `BE`; `22` and `25` gain a loop flag; tweens are independent of messages, and
-  `74`, `75`, `0C` and `1B` treat them differently while fast-forwarding; `73` uses its own slot;
-  `B6` adds a window style; `57` evaluates completion; `B3` has a second sequence; the choices taken
-  are kept; endings can be replayed.
-- **Automne**: `BF` and `C0`. Handlers shared with Été are otherwise equivalent, except for
-  the condition in `57`.
+- **Été**: `BB` to `BE`; `22` gains a loop flag, which `25` takes over; tweens are independent of
+  messages, and `74`, `75`, `0C` and `1B` treat them differently while fast-forwarding; `73` uses
+  its own slot; `B6` adds a window style; `57` evaluates completion; `B3` has a second sequence; the
+  choices taken are kept; endings can be replayed.
+- **Automne**: `BF` and `C0`; `3A` names the ending of the credits; the condition in `57`; two more
+  characters that may follow a full line; quick loading without a question. `C1`, which no script uses,
+  sets `state+1028`. The other handlers are equivalent to those of Été.
 - **Hiver**: investigation; two more voice characters; the loop flag of each sound effect channel is kept;
   each movie remembered as seen; choices are passed over in replay mode 3 (`scene+432`);
   `57` takes an argument.
@@ -600,5 +633,5 @@ Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical
 - The visible meaning of the second scene flag (`scene+459`, `scene+460`).
 - The exact behaviour of easing 0 and the shake styles beside the running game.
 - Hiver's investigation handlers and the notebook, which need their own analysis.
-- The menu and extras screens of Automne and Hiver.
-- The save layouts of Automne and Hiver. Automne's block has the size of Été's.
+- The menu and extras screens of Hiver.
+- The save layout of Hiver.

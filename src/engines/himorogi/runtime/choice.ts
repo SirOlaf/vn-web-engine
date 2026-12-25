@@ -32,7 +32,6 @@ interface Petal {
 
 /** Up to four options over the scene, with petals around the one under the pointer. */
 export class ChoiceScreen {
-  ready = false;
   private hovered = -1;
   private selected: {started: number; blinks: number} | null = null;
   private petals: Petal[] = [];
@@ -46,6 +45,8 @@ export class ChoiceScreen {
     options: readonly {readonly text: Uint8Array}[],
     private readonly taken: readonly boolean[],
     private readonly playSystem: (name: string) => void,
+    /** The options are shown. A save shows them at once (0x10029A70), a script a frame later. */
+    public ready: boolean,
   ) {
     this.texts = options.map(({text}, i) => {
       const layer = host.createTextLayer(908, 26);

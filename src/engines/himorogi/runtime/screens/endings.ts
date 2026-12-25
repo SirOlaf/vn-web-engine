@@ -14,6 +14,8 @@ const WIDTH = 244,
   HEIGHT = 48;
 
 interface Entry {
+  readonly place: readonly [x: number, y: number];
+  /** Reacts to the pointer. */
   readonly area: Rect;
   /** Its name in the picture of the page. */
   readonly source: readonly [x: number, y: number];
@@ -39,8 +41,8 @@ export class EndingsScreen extends GalleryScreen {
     private returning: Stage | null,
   ) {
     const {endings, layout} = context.revision;
-    const {perColumn, exitTop} = layout.endings;
-    super(context, base, parts, exitButtons(exitTop), false);
+    const {perColumn, inset, exitTop, exitScreenY} = layout.endings;
+    super(context, base, parts, exitButtons(exitTop, exitScreenY), false);
     this.entries = endings.map((ending, i) => {
       const column = Math.floor(i / perColumn),
         row = i % perColumn;
@@ -48,7 +50,8 @@ export class EndingsScreen extends GalleryScreen {
         y = 61 * row + 208;
       return {
         ...ending,
-        area: [x, y, x + WIDTH, y + HEIGHT],
+        place: [x, y],
+        area: [x + inset, y + inset, x + WIDTH - inset, y + HEIGHT - inset],
         source: [WIDTH * column, HEIGHT * row],
       };
     });
@@ -88,8 +91,8 @@ export class EndingsScreen extends GalleryScreen {
 
   protected drawContents(): void {
     const {context, parts, alpha, hovered} = this;
-    const draw = ({area, source: [x, y]}: Entry, offset: number): void =>
-      blit(context, parts, area, WIDTH, HEIGHT, x + offset, y, alpha);
+    const draw = ({place, source: [x, y]}: Entry, offset: number): void =>
+      blit(context, parts, place, WIDTH, HEIGHT, x + offset, y, alpha);
     for (const entry of this.entries) if (this.isReached(entry)) draw(entry, 0);
     if (hovered) draw(hovered, 490);
     this.drawExit();

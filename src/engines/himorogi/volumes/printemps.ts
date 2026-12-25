@@ -108,6 +108,8 @@ export const PRINTEMPS: HimorogiRevision = {
   independentMovements: false,
   resumesPages: false,
   loopsAllMusic: true,
+  extraHanging: '',
+  asksQuickLoad: true,
   voices: ['suo', 'may', 'rik', 'ich', 'rin', 'ner', 'yuz', 'dar'],
   gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
@@ -124,6 +126,7 @@ export const PRINTEMPS: HimorogiRevision = {
       hold: 6000,
       change: 2000,
       lastHold: 10000,
+      end: 5000,
     },
   },
   startup: {
@@ -202,6 +205,7 @@ export const PRINTEMPS: HimorogiRevision = {
     },
     previewColor: 0x387c70,
     returnToTitle: 1000,
+    noticeStay: 1200,
     title: {
       items: {top: 148, pitch: 102, unlockedExtras: 5},
       logo: [
@@ -210,10 +214,17 @@ export const PRINTEMPS: HimorogiRevision = {
         {name: 'flower01.png', x: 370, y: 240, order: 0},
         {name: 'title_logo.png', x: 234, y: 240, order: 3},
       ],
+      logoFade: 1800,
     },
     pressedExits: 'over',
     music: {tracksTop: 140, exitTop: 300, controlsTop: 376},
-    endings: {perColumn: 4, exitTop: 200},
-    comics: {title: [104, 160, 117, 35], close: [224, 160, 37, 35]},
+    endings: {perColumn: 4, inset: 0, exitTop: 200},
+    comics: {
+      title: [104, 160, 117, 35],
+      close: [224, 160, 37, 35],
+      tops: [237, 292, 347],
+      perColumn: 3,
+      marksOpen: false,
+    },
   },
 };
