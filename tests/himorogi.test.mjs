@@ -266,6 +266,22 @@ const SECOND = {
 /** A volume that loads the quick save without asking, and whose comics speak. */
 const THIRD = {...AUTOMNE, ...NAMES, titleMusic: REVISION.titleMusic, samples: SECOND.samples};
 
+/** The volume at which every sound plays. */
+const listen = (run) => {
+  const volumes = {};
+  const {playSound} = run.host;
+  run.host.playSound = (path, loop, volume) => {
+    volumes[path] = volume;
+    const sound = playSound(path, loop, volume);
+    return {...sound, setVolume: (value) => (volumes[path] = value)};
+  };
+  return volumes;
+};
+const numbered = (number, text) => [...op.number(number), ...op.message(text)];
+/** Lines that only have voices, and no message number. */
+const UNNUMBERED = [...op.voice('eri0001'), ...op.history('ここ'), ...op.wait(3000)];
+const FIRST = [...op.window(0), ...op.showWindow(), ...numbered(1, 'ああ')];
+
 /** Runs scripts in a host without output. `step` advances native frames. */
 async function play(
   scripts,
@@ -289,6 +305,7 @@ async function play(
       clear: () => (made.text = ''),
       add: (glyph) => {
         made.text += character(glyph);
+        made.first ??= glyph;
         made.last = glyph;
       },
     };
@@ -681,36 +698,9 @@ test('skipping effects ends crossfades but not the waits of a script', async () 
   assert.ok(run.ended());
 });
 
-test('a fast-forward resumes the second effect channel with its own loop flag', async () => {
-  for (const loop of [0, 1]) {
-    const config = new HimorogiConfig();
-    config.markRead(1);
-    const run = await play(
-      {
-        'start.s': [
-          ...op.number(1),
-          ...op.message('あ'),
-          ...op.effect(1, loop, 'bell'),
-          ...op.number(2),
-          ...op.message('い'),
-        ],
-      },
-      {config},
-    );
-    await run.step(3);
-    run.game.input.move(880, 708);
-    run.game.input.press('left');
-    await run.step(6);
-    assert.equal(run.game.snapshot().message, 2);
-    assert.deepEqual(
-      run.log.filter((entry) => entry.includes('bell')),
-      [loop ? '+se/bell.ogg loop' : '+se/bell.ogg'],
-    );
-  }
-});
-
 /** Points on the buttons of the screens, from the areas in Script.dll. */
 const at = {
+  forward: [884, 709],
   quickSave: [930, 708],
   quickLoad: [970, 708],
   save: [1010, 708],
@@ -1283,6 +1273,12 @@ test('a quick save that cannot be read leaves the game running', async () => {
   run.host.readSave = readSave;
   await run.click(...at.quickLoad);
   assert.equal(run.screen(), 'quick-load');
+
+  const damaged = await play(STORY, {saves: new Map([['SAVEDATA00.DAT', new Uint8Array(9)]])});
+  await damaged.until(() => damaged.game.snapshot().mode === 'message');
+  await damaged.click(...at.quickLoad);
+  assert.ok(damaged.log.includes('The save could not be loaded: It is damaged.'));
+  assert.deepEqual([damaged.screen(), damaged.game.snapshot().mode], [null, 'message']);
 });
 
 /** The configuration of a player who has cleared every route. */
@@ -1467,34 +1463,39 @@ test('a fast-forward leaves sprites at the end of their movements', async () => 
 });
 
 test('a fast-forward shows the page of vertical text it stopped on', async () => {
-  const config = new HimorogiConfig();
-  config.markRead(1);
-  const run = await play(
-    {
-      'start.s': [
-        ...op.window(1),
-        ...op.showWindow(),
-        ...op.number(1),
-        ...op.message('ああ'),
-        ...op.history('ここ'),
-        ...op.message('いい'),
-        ...op.number(2),
-        ...op.message('うう'),
-        ...op.wait(60000),
-      ],
-    },
-    {config, revision: SECOND},
-  );
-  await run.until(() => run.game.snapshot().mode === 'message');
-  await run.click(...summer.forward);
-  await run.until(() => run.game.snapshot().message === 2);
-  await run.step(30);
-  // The line that only the backlog holds is not on the page.
-  assert.equal(pageText(run), 'ああいいうう');
+  const script = {
+    'start.s': [
+      ...op.window(1),
+      ...op.showWindow(),
+      ...op.number(1),
+      ...op.message('ああ'),
+      ...op.history('ここ'),
+      ...op.message('いい'),
+      ...op.number(2),
+      ...op.message('うう'),
+      ...op.wait(60000),
+    ],
+  };
+  for (const [revision, forward] of [
+    [REVISION, at.forward],
+    [SECOND, summer.forward],
+  ]) {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    const run = await play(script, {config, revision});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.click(...forward);
+    await run.until(() => run.game.snapshot().message === 2);
+    await run.step(30);
+    // The line that only the backlog holds is not on the page.
+    assert.equal(pageText(run), 'ああいいうう');
+  }
 });
 
 /** Buttons that only the second volume has, or has in another place. */
 const summer = {
+  skip: [740, 709],
+  auto: [790, 709],
   backlog: [680, 709],
   forward: [840, 709],
   rewind: [887, 709],
@@ -1656,17 +1657,6 @@ test('a script lowers and raises the music, which can play once', async () => {
 });
 
 test('lowered sounds stay lowered through a fast-forward and a save', async () => {
-  /** The volume at which every sound plays. */
-  const listen = (run) => {
-    const volumes = {};
-    const {playSound} = run.host;
-    run.host.playSound = (path, loop, volume) => {
-      volumes[path] = volume;
-      const sound = playSound(path, loop, volume);
-      return {...sound, setVolume: (value) => (volumes[path] = value)};
-    };
-    return volumes;
-  };
   const settings = () => {
     const config = new HimorogiConfig();
     config.bgmVolume = config.effectVolume = 80;
@@ -1679,10 +1669,7 @@ test('lowered sounds stay lowered through a fast-forward and a save', async () =
   ];
   const lowered = [40, 24];
   const scripts = {
-    'start.s': [
-      ...[...op.window(0), ...op.showWindow(), ...op.number(1), ...op.message('ああ')],
-      ...[...sounds, ...op.number(2), ...op.message('いい'), ...op.wait(60000)],
-    ],
+    'start.s': [...[...FIRST, ...sounds, ...numbered(2, 'いい'), ...op.wait(60000)]],
   };
   const heard = (volumes) => [volumes['bgm/one.ogg'], volumes['se/bell.ogg']];
 
@@ -1926,6 +1913,7 @@ test('the credits of an ending can be skipped once that ending is cleared', asyn
   assert.ok((await show(3)).ended());
   const run = await show(1, 2, 4);
   assert.equal(run.game.snapshot().mode, 'credits');
+  run.game.input.scroll(1);
   // The music fades out on the last page. Everything turns white and stays so for a second.
   const volumes = [];
   const {bgm} = run.game;
@@ -1938,6 +1926,8 @@ test('the credits of an ending can be skipped once that ending is cleared', asyn
   const toWhite = await run.until(white, 160);
   const whiteFrames = await run.until(run.ended, 160);
   assert.ok(Math.abs(whiteFrames / 55 - 1) < 0.1);
+  // What the player did meanwhile does not act on what follows.
+  assert.equal(run.game.input.wheel, 0);
   const frames = toLastPage + toWhite + whiteFrames;
   // An opening, 15 pages, 14 holds and exits, the last hold, the closing and the white.
   const seconds = 2 + 15 * 1.5 + 14 * (6.5 + 1.5) + 10 + 4.5 + 1;
@@ -1972,4 +1962,304 @@ test('the characters of a comic speak', async () => {
   // The next panel ends the line.
   await run.click(710, 100);
   assert.ok(run.log.includes(`-voice/${first.voice}.ogg`));
+});
+
+/** Two pictures that take turns without end, as a character that moves. */
+const TURNS = [
+  ...sprite('suo.png', 640),
+  ...sprite('mayuri.png', 640, 2),
+  ...op.scene(1),
+  ...movement.from(640, 0, 0, 1),
+  ...movement.to(640, 0, 255, 300, 4),
+  ...movement.from(640, 0, 255, 1, 2),
+  ...movement.to(640, 0, 0, 300, 4, 2),
+  ...listed(0xbf, 1, 2),
+];
+
+test('a scene change leaves an endless movement running', async () => {
+  const script = [
+    ...TURNS,
+    ...op.wait(500),
+    ...[0xb4, 4, 0, 8, ...ascii('face.png')],
+    ...op.scene(250),
+    ...op.wait(500),
+    ...listed(0xc0, 1, 2),
+    ...op.wait(60000),
+  ];
+  const run = await play({'start.s': script}, {revision: THIRD});
+  /** How many opacities the first picture has within a movement. */
+  const changes = async () => {
+    const seen = new Set();
+    for (let i = 0; i < 16; i++) {
+      await run.step(1);
+      seen.add(alphaOf(run, 'fgimage/suo.png'));
+    }
+    return seen.size;
+  };
+  await run.until(() => run.game.snapshot().mode === 'wait');
+  assert.ok((await changes()) > 10);
+  await run.until(() => run.game.snapshot().mode === 'crossfade');
+  await run.until(() => run.game.snapshot().mode === 'wait');
+  assert.ok((await changes()) > 10);
+  await run.step(40);
+  assert.equal(await changes(), 1);
+});
+
+test('a movement that a fast-forward passed does not act on a later sprite', async () => {
+  const script = [
+    ...[...TURNS, ...FIRST, 0x11, 8, 0, 0, 0, 0, 0, 0, ...numbered(2, 'いい')],
+    ...[...sprite('mayuri.png', 640), ...op.scene(1), ...op.wait(60000)],
+  ];
+  const config = new HimorogiConfig();
+  config.markRead(1);
+  const run = await play({'start.s': script}, {config, revision: THIRD});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...summer.forward);
+  await run.until(() => run.game.snapshot().message === 2);
+  await run.step(5);
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => run.game.snapshot().mode === 'wait');
+  for (let i = 0; i < 20; i++) {
+    await run.step(1);
+    assert.equal(alphaOf(run, 'fgimage/mayuri.png'), 255);
+  }
+});
+
+test('a sprite whose movement ended invisible, or did not begin, is taken away', async () => {
+  const preload = [0x9c, 4, 1, 7, ...ascii('suo.png')];
+  const moves = [...movement.from(640, 0, 255), ...movement.to(640, 0, 0, 5000)];
+  for (const start of [movement.start(), []]) {
+    const script = [...preload, ...moves, ...start, ...op.wait(100), ...movement.end()];
+    const run = await play(
+      {'start.s': [...script, ...op.scene(1), ...op.wait(60000)]},
+      {revision: SECOND},
+    );
+    await run.until(() => run.game.snapshot().mode === 'crossfade');
+    await run.until(() => run.game.snapshot().mode === 'wait');
+    await run.step(2);
+    assert.equal(alphaOf(run, 'fgimage/suo.png'), undefined);
+  }
+});
+
+test('a sprite that never moved stays when movements are given up', async () => {
+  const script = {
+    'start.s': [
+      ...FIRST,
+      ...sprite('suo.png', 640),
+      ...op.scene(1),
+      ...movement.end(),
+      ...numbered(2, 'いい'),
+      ...op.wait(60000),
+    ],
+  };
+  for (const passes of [false, true]) {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    const run = await play(script, {config, revision: SECOND});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    if (passes) await run.click(...summer.forward);
+    else for (let i = 0; i < 2; i++) await run.click(500, 300);
+    await run.until(() => run.game.snapshot().message === 2);
+    await run.step(5);
+    assert.equal(alphaOf(run, 'fgimage/suo.png'), 255);
+  }
+});
+
+test('voices play with the volume of their character, and all others share the last one', async () => {
+  for (const [revision, prefixes] of [
+    [REVISION, ['suo', 'may', 'rik', 'ich', 'rin', 'ner', 'yuz', 'dal', 'eri', 'etc']],
+    [SECOND, ['eri', 'suo', 'rik', 'ich', 'dal', 'chi', 'ner', 'yuz', 'rin', 'stu']],
+    [THIRD, ['yuz', 'rin', 'suo', 'eri', 'dal', 'ner', 'ich', 'rik', 'chi', 'osc']],
+  ]) {
+    const config = new HimorogiConfig();
+    config.allVoicesVolume = 100;
+    prefixes.forEach((_, i) => config.setCharacterVolume(i, 10 * i));
+    const script = prefixes.flatMap((prefix) => op.voice(`${prefix}0001`));
+    const run = await play({'start.s': [...script, ...op.wait(60000)]}, {config, revision});
+    const volumes = listen(run);
+    await run.step(20);
+    assert.deepEqual(
+      volumes,
+      Object.fromEntries(prefixes.map((prefix, i) => [`voice/${prefix}0001.ogg`, 10 * i])),
+    );
+  }
+});
+
+test('effects play again after a fast-forward and after loading', async () => {
+  // The first channel plays only its loops again. Loading leaves out what does not loop.
+  for (const [channel, loop, passed, loaded] of [
+    [0, 1, ['+se/rain.ogg loop'], ['+se/rain.ogg loop']],
+    [0, 0, [], []],
+    [1, 1, ['+se/rain.ogg loop'], ['+se/rain.ogg loop']],
+    [1, 0, ['+se/rain.ogg'], []],
+  ]) {
+    const script = {
+      'start.s': [
+        ...FIRST,
+        ...op.effect(channel, loop, 'rain'),
+        ...numbered(2, 'いい'),
+        ...op.wait(60000),
+      ],
+    };
+    const heard = (run) => run.log.filter((entry) => entry.startsWith('+se/rain'));
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    const run = await play(script, {config, revision: SECOND});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.click(...summer.forward);
+    await run.until(() => run.game.snapshot().message === 2);
+    assert.deepEqual(heard(run), passed);
+    await run.step(5);
+    await run.click(...at.quickSave);
+    const again = await play(script, {saves: run.saves, revision: SECOND});
+    await again.until(() => again.game.snapshot().mode === 'message');
+    await again.quickLoad();
+    assert.deepEqual(heard(again), loaded);
+  }
+});
+
+test('a fast-forward ends the voice of the message it starts from', async () => {
+  const config = new HimorogiConfig();
+  config.stopVoice = false;
+  config.markRead(1);
+  const script = [
+    ...[...op.window(0), ...op.showWindow(), ...op.number(1), ...op.voice('eri0001')],
+    ...[...op.message('ああ'), ...numbered(2, 'いい'), ...op.wait(60000)],
+  ];
+  const run = await play({'start.s': script}, {config, revision: SECOND});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...summer.forward);
+  await run.until(() => run.game.snapshot().message === 2);
+  assert.ok(run.log.includes('-voice/eri0001.ogg'));
+});
+
+test('fast-forwarding and skip mode stop at lines without a number that were not seen', async () => {
+  const next = [...numbered(2, 'いい'), ...numbered(3, 'うう'), ...op.end()];
+  const passed = numbered(9, 'ええ');
+  const target = FIRST.length + UNNUMBERED.length + 8 + passed.length;
+  const cases = {
+    'before a jump': {
+      'start.s': [...FIRST, ...UNNUMBERED, 0x0d, 8, 0, 0, ...u32(target), ...passed, ...next],
+    },
+    'before a message': {'start.s': [...FIRST, ...UNNUMBERED, ...next]},
+    'at the end of a script': {
+      'start.s': [...FIRST, ...UNNUMBERED, ...op.load('next.s')],
+      'next.s': next,
+    },
+    'at the start of a script': {
+      'start.s': [...FIRST, ...op.load('next.s')],
+      'next.s': [...UNNUMBERED, ...next],
+    },
+  };
+  const start = async (scripts, button, ...read) => {
+    const config = new HimorogiConfig();
+    for (const number of [1, ...read]) config.markRead(number);
+    const run = await play(scripts, {config, revision: SECOND});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.click(...button);
+    await run.step(30);
+    return run;
+  };
+  for (const [name, scripts] of Object.entries(cases))
+    for (const button of [summer.forward, summer.skip]) {
+      const run = await start(scripts, button);
+      assert.equal(run.game.snapshot().mode, 'wait', name);
+      assert.ok(run.log.includes('+voice/eri0001.ogg'), name);
+      const again = await start(scripts, button, 2);
+      assert.equal(again.game.snapshot().message, 3, name);
+      assert.ok(!again.log.includes('+voice/eri0001.ogg'), name);
+    }
+  // The player may allow skipping what was not seen.
+  const config = new HimorogiConfig();
+  config.skipUnread = true;
+  const run = await play(cases['before a message'], {config, revision: SECOND});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.click(...summer.forward);
+  await run.until(run.ended);
+  assert.ok(!run.log.includes('+voice/eri0001.ogg'));
+});
+
+test('scenes without numbers are looked for after every message, and start as in normal play', async () => {
+  const script = {
+    'start.s': [
+      ...[...op.background('one.bmp'), ...op.scene(1), ...music('one', 1), ...FIRST],
+      ...[...op.background('two.bmp'), ...op.scene(1), ...music('two', 1), ...numbered(2, 'いい')],
+      ...[...UNNUMBERED, ...numbered(3, 'うう'), ...op.end()],
+    ],
+  };
+  for (const button of [summer.forward, summer.skip]) {
+    const config = new HimorogiConfig();
+    for (const number of [1, 2]) config.markRead(number);
+    const run = await play(script, {config, revision: SECOND});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.click(...button);
+    await run.until(() => run.game.snapshot().mode === 'wait' && run.game.snapshot().message === 2);
+    await run.step(1);
+    assert.equal(alphaOf(run, 'bgimage/two.bmp'), 255);
+    assert.ok(run.log.includes('+bgm/two.ogg loop'));
+    assert.ok(run.log.includes('+voice/eri0001.ogg'));
+  }
+});
+
+test('Control hurries lines without a number only when they were seen', async () => {
+  const script = {'start.s': [...FIRST, ...UNNUMBERED, ...numbered(2, 'いい'), ...op.end()]};
+  for (const seen of [false, true]) {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    if (seen) config.markRead(2);
+    const run = await play(script, {config, revision: SECOND});
+    await run.until(() => run.game.snapshot().mode === 'message');
+    let frames = 0;
+    for (; run.game.snapshot().message === 1 && frames < 400; frames++) {
+      run.game.input.holdControl();
+      await run.step(1);
+    }
+    // They wait for three seconds.
+    assert.equal(frames < 60, seen);
+    assert.equal(run.log.includes('+voice/eri0001.ogg'), !seen);
+  }
+});
+
+test('lines that end a scenario count as seen once its clear flag is set', async () => {
+  for (const cleared of [false, true]) {
+    const config = new HimorogiConfig();
+    config.markRead(1);
+    if (cleared) config.setCleared(3);
+    const run = await play(
+      {'start.s': [...FIRST, ...UNNUMBERED, ...op.cleared(3), ...op.end()]},
+      {config, revision: SECOND},
+    );
+    await run.until(() => run.game.snapshot().mode === 'message');
+    await run.click(...summer.forward);
+    await run.step(20);
+    assert.equal(run.ended(), cleared);
+  }
+});
+
+test('auto mode ends when a screen opens, which gets the first click', async () => {
+  const run = await play(STORY, {revision: SECOND});
+  const {playSound} = run.host;
+  run.host.playSound = (...sound) => ({...playSound(...sound), ended: () => false});
+  await run.until(() => run.game.snapshot().mode === 'message');
+  await run.step(5);
+  await run.click(...summer.auto);
+  run.game.input.scroll(1);
+  await run.until(() => run.screen() === 'backlog');
+  await run.step(80);
+  await run.click(...at.closeSlots);
+  await run.until(() => run.screen() === null, 3);
+});
+
+test('wide ruby at the start of a line lies inside its layer', async () => {
+  const text = '<人<ながい>だ';
+  const run = await play({
+    'start.s': [...op.window(0), ...op.showWindow(), ...op.message(text), ...op.wait(60000)],
+  });
+  await run.until(() => run.game.snapshot().mode === 'message');
+  const placed = new MessageLayout(encodeCp932(text)).rest();
+  assert.ok(placed.some(({size, x}) => size === 12 && x < 0));
+  await run.step(60);
+  const ruby = run.layers.find((layer) => layer.text === 'ながい');
+  assert.ok(ruby.first.x >= 0);
 });

@@ -14,6 +14,8 @@ export class Sprite {
   scale = 0;
   image: HimorogiImage | null = null;
   visible = false;
+  /** Requested by opcode 9C, and neither moved nor shown by a scene yet. */
+  private held = false;
   readonly tween = new SpriteTween();
   private drawn = NO_AREA;
 
@@ -24,17 +26,25 @@ export class Sprite {
     this.image = image;
     this.tween.picture = image ?? {width: 0, height: 0};
   }
-  /** Loaded by opcode 9C, it appears with its movement. */
+  /** Opcode 9C: the sprite appears with its movement. */
+  request(name: string): void {
+    this.name = name;
+    this.held = true;
+  }
   hold(image: HimorogiImage | null): void {
     this.load(image);
     this.visible = false;
     this.drawn = NO_AREA;
   }
-  /** Shows the image where opcode 13 put it. */
+  /**
+   * Shows the image where opcode 13 put it. A movement that is running goes on (0x10021EB0 of
+   * Automne).
+   */
   show(image: HimorogiImage | null): void {
     this.load(image);
     this.visible = image !== null;
-    this.tween.active = false;
+    if (!image) this.tween.active = false;
+    this.held = false;
     this.settle();
   }
 
@@ -96,10 +106,7 @@ export class Sprite {
     if (!this.tween.prepared) return;
     this.tween.start(now);
     this.visible = true;
-  }
-  /** Its movement has no end and goes on after fast-forwarding. */
-  get runsOn(): boolean {
-    return this.independent && this.tween.active && this.tween.endless;
+    this.held = false;
   }
 
   updateTween(now: number, skip: boolean): void {
@@ -117,13 +124,16 @@ export class Sprite {
     if (!this.independent && !this.tween.endless) this.finishTween();
   }
   /**
-   * Opcode 75. Independent movements that have not started are given up, and sprites the last
-   * movement has not left visible are taken away (0x1001D950 of Été).
+   * Opcode 75. Independent movements that have not started are given up (0x1001D950 of Été). The
+   * engine takes away every sprite whose slot last had a movement to opacity 0, also one that was
+   * shown after it.
    */
   endTween(): void {
     if (!this.independent) return this.finishTween();
+    // An empty slot forgets its place too.
+    const moves = this.tween.active || this.held || !this.name;
     if (this.tween.active) this.rest();
-    this.giveUp();
+    this.giveUp(moves);
   }
   /**
    * Opcode 74 while fast-forwarding, when no movement is shown: the sprite is at its end when
@@ -133,12 +143,12 @@ export class Sprite {
     if (!this.independent || this.tween.endless) return this.startTween(now);
     if (!this.tween.prepared) return;
     this.place();
-    this.giveUp();
+    this.giveUp(true);
   }
-  /** Forgets the movement, and the sprite if it was to end invisible. */
-  private giveUp(): void {
+  /** Forgets the movement, and takes the sprite away if it is the one that was to end invisible. */
+  private giveUp(moves: boolean): void {
     this.tween.stop();
-    if (this.tween.goal.alpha === 0) this.takeAway();
+    if (moves && this.tween.goal.alpha === 0) this.takeAway();
   }
   /** The end of an independent movement takes the place of opcode 13. */
   private place(): void {
@@ -149,6 +159,7 @@ export class Sprite {
   private takeAway(): void {
     this.name = '';
     this.x = this.y = 0;
+    this.held = false;
     this.hold(null);
   }
 

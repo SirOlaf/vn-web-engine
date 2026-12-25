@@ -143,8 +143,6 @@ export interface HimorogiRevision {
    * sprites that no movement ended visibly. Otherwise a message ends them.
    */
   readonly independentMovements: boolean;
-  /** A page of vertical text that fast-forwarding passed is shown again where it stops. */
-  readonly resumesPages: boolean;
   /** Opcode 22 has no flag for music that plays once. */
   readonly loopsAllMusic: boolean;
   /** Characters that may follow a full line, besides those of every volume. */
@@ -161,7 +159,10 @@ export interface HimorogiRevision {
    * `unlock`, that is a finished volume.
    */
   readonly epilogue?: {readonly script: string; readonly unlock?: HimorogiUnlock};
-  /** Voice file prefixes in the order of the configuration's character volumes. */
+  /**
+   * Voice file prefixes in the order of the configuration's character volumes. All others share the
+   * volume after these.
+   */
   readonly voices: readonly string[];
   /** Upper bounds of variable 100 for each picture of the lily gauge (0x1006DFA0). */
   readonly gauge: readonly number[];

@@ -16,6 +16,8 @@ const BUTTONS_ONLY = 2;
 const WAIT_FRAMES = 29,
   WAIT_FRAME_MS = 50;
 const VERTICAL_START = 1200;
+/** Room beside the normal window's text for ruby that is wider than the first word of a line. */
+const RUBY_MARGIN = RUBY_SIZE;
 
 interface Pictures extends ChoicePictures {
   frame: HimorogiImage;
@@ -130,8 +132,11 @@ export class MessageWindow {
   write(glyphs: readonly PlacedGlyph[]): void {
     for (const glyph of glyphs)
       if (glyph.size === RUBY_SIZE)
-        // The ruby layer of the normal window starts one ruby line above the text.
-        this.ruby.add(glyph.vertical ? glyph : {...glyph, y: glyph.y + RUBY_SIZE}, 0);
+        // The ruby layer of the normal window starts above the text and to the left of it.
+        this.ruby.add(
+          glyph.vertical ? glyph : {...glyph, x: glyph.x + RUBY_MARGIN, y: glyph.y + RUBY_SIZE},
+          0,
+        );
       else {
         this.text.add(glyph, 0);
         this.end = {x: glyph.x, y: glyph.y + (glyph.vertical ? glyph.size : 0)};
@@ -165,17 +170,14 @@ export class MessageWindow {
   }
   /** Keeps a message that fast-forwarding passed, which `resumePage` shows. */
   passMessage(message: Uint8Array): void {
-    if (this.resumesPage) this.page.push(message);
+    if (this.style) this.page.push(message);
   }
   /** Shows the messages of the page again, after which the next one follows. */
   resumePage(): void {
-    if (!this.resumesPage) return;
+    if (!this.style) return;
     const {page} = this;
     this.clearPage();
     if (page.length) this.endMessage(this.restore(page, new Uint8Array()));
-  }
-  private get resumesPage(): boolean {
-    return this.style !== 0 && this.revision.resumesPages;
   }
   private writeName(name: Uint8Array, y = 6): void {
     for (const glyph of layoutLine(name, 16, y)) this.speaker.add(glyph, 0);
@@ -232,7 +234,7 @@ export class MessageWindow {
       this.drawGauge(state.affection, state.now);
       canvas.draw(this.speaker, 250, 566, 640, 200, 0, 0, 640, 200);
       canvas.draw(this.text, 340, 572, 640, 200, 0, 0, 640, 200);
-      canvas.draw(this.ruby, 340, 572 - RUBY_SIZE, 1280, 720, 0, 0, 1280, 720);
+      canvas.draw(this.ruby, 340 - RUBY_MARGIN, 572 - RUBY_SIZE, 1280, 720, 0, 0, 1280, 720);
       if (state.face) canvas.draw(state.face, 65, 543, 178, 152, 0, 0, 178, 152);
     }
     for (const button of this.menu.buttons)

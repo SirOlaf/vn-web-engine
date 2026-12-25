@@ -57,6 +57,8 @@ const GAUGE_VARIABLE = 100;
 const CHARACTER_DELAYS = [0, 0, 5, 10, 15, 20, 30, 50, 60, 80, 100];
 /** A line with this first character names the speaker of the next message. */
 const NAME_MARK = 0x8194;
+const isName = (text: Uint8Array): boolean =>
+  text.length >= 2 && new ByteView(text).u16(0) === NAME_MARK;
 const FIRST_SCRIPT = 'start.s';
 /** What a replay of an ending has no use for. */
 const NOT_IN_REPLAY: readonly WindowCommand[] = [
@@ -126,12 +128,15 @@ export class HimorogiGame {
   private bgmLoops = true;
   private voice: HimorogiSound | null = null;
   private readonly effects: readonly [SoundChannel, SoundChannel];
-  /** Whether the effect that `resume` plays again on the second channel loops, or null for none. */
-  private resumedLoop: boolean | null = null;
   private system: HimorogiSound | null = null;
 
   /** Runs records without waiting until an unread message or a choice (scene+8178). */
   private fastForward = false;
+  /**
+   * Lines without a message number run that the player has not seen. Null until the records after a
+   * message, a choice or the start of a script were looked at.
+   */
+  private unseen: boolean | null = null;
   private skipMode = false;
   private autoMode = false;
   /** The window and choices are drawn; the right button hides them (scene+8281). */
@@ -228,12 +233,13 @@ export class HimorogiGame {
     this.message = this.chapter = this.ending = 0;
     this.lastMessage = this.name = EMPTY;
     this.voiceName = '';
-    this.resumedLoop = null;
     this.bgmLoops = true;
     this.options = [];
     this.history = [];
     this.replaying = false;
-    this.fastForward = this.skipMode = this.autoMode = false;
+    this.fastForward = false;
+    this.unseen = null;
+    this.endModes();
     this.interfaceShown = true;
     this.mode = IDLE;
   }
@@ -246,7 +252,7 @@ export class HimorogiGame {
     this.cancelModes();
     this.notice.update(now);
     for (const sprite of this.scene.sprites)
-      sprite.updateTween(now, this.input.control || this.config.skipEffects || this.skipping);
+      sprite.updateTween(now, this.controlled || this.config.skipEffects || this.skipping);
     this.bgm.update(now, this.config.bgmVolume);
     for (const effect of this.effects) effect.update(now, this.config.effectVolume);
     if (this.crossfade && now - this.crossfade.started >= this.crossfade.duration)
@@ -356,12 +362,21 @@ export class HimorogiGame {
   private get maySkip(): boolean {
     return this.config.skipUnread || this.config.isRead(this.message);
   }
+  /** Control hurries along what the player may skip. */
+  private get controlled(): boolean {
+    return this.input.control && !this.unseen;
+  }
   /** Any click ends skip and auto mode; in a choice only the right button does. */
   private cancelModes(): void {
     if (!this.skipMode && !this.autoMode) return;
+    // A screen ends them as well, and gets the click.
+    if (this.screens.length) return this.endModes();
     const {input} = this;
     if (!input.right && (!input.left || this.mode.kind === 'choice')) return;
     input.clear();
+    this.endModes();
+  }
+  private endModes(): void {
     this.skipMode = this.autoMode = false;
   }
   /**
@@ -372,7 +387,7 @@ export class HimorogiGame {
     const {input} = this;
     if (
       !(click && input.left) &&
-      !input.control &&
+      !this.controlled &&
       !(effect && this.config.skipEffects) &&
       input.wheel >= 0 &&
       !this.skipping
@@ -455,7 +470,7 @@ export class HimorogiGame {
   /** Mode 18 (0x10022090). */
   private updateClick(mode: Mode & {kind: 'click'}): void {
     const {input} = this;
-    let done = input.left || input.control || input.wheel < 0 || this.skipMode;
+    let done = input.left || this.controlled || input.wheel < 0 || this.skipMode;
     if (done) input.clear();
     else if (this.autoMode) done = this.autoAdvances(mode.since);
     if (done) this.mode = SCRIPT;
@@ -518,6 +533,7 @@ export class HimorogiGame {
     if (this.config.stopVoice) this.stopVoice();
     this.voiceName = '';
     this.name = EMPTY;
+    this.unseen = null;
     this.window.endMessage(layout);
     this.mode = SCRIPT;
   }
@@ -576,6 +592,7 @@ export class HimorogiGame {
         this.skipMode = false;
         break;
       case 'forward':
+        this.stopVoice();
         this.fastForward = true;
         break;
       case 'rewind':
@@ -804,6 +821,7 @@ export class HimorogiGame {
           const save = bytes && decodeSave(bytes, this.revision.save);
           if (!save) {
             this.quickSaved = false;
+            if (bytes) this.tellFailure('The save could not be loaded', 'It is damaged.');
             return;
           }
           const {context, revision, window} = this;
@@ -862,12 +880,11 @@ export class HimorogiGame {
     this.bgm.level.set(state.levels[0]);
     this.effects[1].level.set(state.levels[1]);
     if (state.bgm) this.playBgm(state.bgm, state.bgmLoops);
-    this.effects.forEach((channel, i) => (channel.name = state.effects[i]!));
-    const [, effect] = state.effects;
-    if (effect && before.loops) {
-      this.resumedLoop = true;
-      this.playEffect(this.effects[1], true);
-    }
+    this.effects.forEach((channel, i) => {
+      channel.name = state.effects[i]!;
+      if (channel.name && before.loops[i]) channel.resumedLoop = true;
+    });
+    this.playResumedEffects();
     this.mode = SCRIPT;
     if (state.mode === 'message') {
       this.name = state.speaker;
@@ -907,7 +924,7 @@ export class HimorogiGame {
   }
   /**
    * What the records before a position set that a save leaves out: the message number, the colour
-   * of a background, whether the second effect channel loops, and the lines since the page of text
+   * of a background, whether the effect channels loop, and the lines since the page of text
    * began that only the backlog shows. The engine keeps the number and the colour from before
    * loading.
    *
@@ -916,10 +933,10 @@ export class HimorogiGame {
   private recordsBefore(
     script: Uint8Array,
     {mode, position, options}: ScenarioState,
-  ): {message: number; color: number; loops: boolean; unshown: Uint8Array[]} {
+  ): {message: number; color: number; loops: boolean[]; unshown: Uint8Array[]} {
     const choosing = mode === 'choice';
     const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
-    const found = {message: 0, color: 0, loops: true, unshown: [] as Uint8Array[]};
+    const found = {message: 0, color: 0, loops: [false, true], unshown: [] as Uint8Array[]};
     for (let at = 0; places.size && at < script.length;) {
       places.delete(at);
       const {opcode, operands: a, text, next} = readScriptRecord(script, at);
@@ -927,7 +944,7 @@ export class HimorogiGame {
         // Only the places the options lead to are still looked for.
       } else if (opcode === 0x0c) found.message = a.u32(4);
       else if (opcode === 0x16) found.color = a.u32(4) & 0xffffff;
-      else if ((opcode === 0x28 || opcode === 0x2d) && a.i8(2) === 1) found.loops = a.u8(3) === 1;
+      else if (opcode === 0x28 || opcode === 0x2d) found.loops[a.i8(2)] = a.u8(3) === 1;
       else if (opcode === 0x4c || opcode === 0xb6) found.unshown = [];
       else if (opcode === 0x3f) found.unshown.push(new ByteView(text).cString(0, text.length));
       at = next;
@@ -941,8 +958,64 @@ export class HimorogiGame {
 
   private execute(): void {
     // Fast-forwarding runs until something clears it; loading a script ends the loop too.
-    do this.position = this.run(readScriptRecord(this.script, this.position));
-    while (this.fastForward && !this.pending && this.mode.kind === 'script');
+    do {
+      if (this.looksAhead()) return;
+      this.position = this.run(readScriptRecord(this.script, this.position));
+    } while (this.fastForward && !this.pending && this.mode.kind === 'script');
+  }
+
+  /**
+   * Some scenes have lines and voices but no message number, so the engine passes them when the
+   * message before them has been read. Here, fast-forwarding and skip mode stop where such a scene
+   * begins if the player has not seen it, and Control does not hurry it. Returns true when the frame
+   * is used.
+   */
+  private looksAhead(): boolean {
+    if (this.unseen !== null) return false;
+    this.unseen = false;
+    if (this.config.skipUnread) return false;
+    const variables = this.variables.slice();
+    const found = this.findUnseen(this.script, this.position, variables);
+    if (!found) return false;
+    this.defer(
+      this.isUnseen(found, variables).then(async (unseen) => {
+        this.unseen = unseen;
+        if (!unseen) return;
+        this.skipMode = false;
+        if (this.fastForward) await this.showPassed();
+      }),
+    );
+    return true;
+  }
+  /**
+   * Whether lines without a message number come next that the player has not seen: the message
+   * after them is unread, or they end the scenario and no clear flag tells that they were seen.
+   * Returns the name of the next script if that has to tell. Changes `variables` as the script does.
+   */
+  private findUnseen(
+    script: Uint8Array,
+    position: number,
+    variables: Int32Array,
+    lines = false,
+  ): boolean | string {
+    const {config} = this;
+    while (position < script.length) {
+      const record = readScriptRecord(script, position);
+      const {opcode, operands: a, text} = record;
+      position = this.calculate(record, variables) ?? record.next;
+      if (opcode === 0x27 || opcode === 0x3f) lines = true;
+      else if (opcode === 0x0c) return lines && !config.isRead(a.u32(4));
+      else if (opcode === 0x01) return lines;
+      else if (opcode === 0x1b || (opcode === 0x00 && !isName(text))) return false;
+      else if (opcode === 0x02 && !this.replaying) return lines && decodeCp932(text);
+      else if (opcode === 0x21 && lines) return !config.isCleared(a.i8(2));
+    }
+    return false;
+  }
+  private async isUnseen(found: boolean | string, variables: Int32Array): Promise<boolean> {
+    if (typeof found === 'boolean') return found;
+    const script = await this.host.readScript(found);
+    return script !== null && this.isUnseen(this.findUnseen(script, 0, variables, true), variables);
   }
 
   /** Waits for `work` before the next record runs. */
@@ -961,6 +1034,7 @@ export class HimorogiGame {
     this.script = script;
     this.scriptName = name;
     this.position = 0;
+    this.unseen = null;
     this.prefetch(0);
   }
 
@@ -969,6 +1043,8 @@ export class HimorogiGame {
     const {operands: a, next} = record;
     const text = new ByteView(record.text).cString(0, record.text.length);
     const {scene, config} = this;
+    const calculated = this.calculate(record, this.variables);
+    if (calculated !== null) return calculated;
     switch (record.opcode) {
       case 0x00:
         this.showMessage(text);
@@ -980,27 +1056,11 @@ export class HimorogiGame {
         // An ending that is played again has a script of its own.
         if (!this.replaying) this.defer(this.loadScript(decodeCp932(text)));
         return next;
-      case 0x04:
-        this.variables[a.u16(2)] = a.i32(4);
-        return next;
-      case 0x05:
-        this.variables[a.u16(2)]! += a.i32(4);
-        return next;
-      case 0x06:
-      case 0x07:
-      case 0x08:
-      case 0x09:
-      case 0x0a:
-      case 0x0b:
-        return this.compare(record.opcode, this.variables[a.u32(4)] ?? 0, a.i32(8))
-          ? a.u32(12)
-          : next;
       case 0x0c:
         this.message = a.u32(4);
+        this.unseen = false;
         if (this.fastForward && !config.skipUnread && !config.isRead(this.message)) this.resume();
         return next;
-      case 0x0d:
-        return a.u32(4);
       case 0x0e:
         if (!this.fastForward) this.mode = {kind: 'wait', until: this.now + a.u32(4)};
         return next;
@@ -1083,7 +1143,7 @@ export class HimorogiGame {
         this.voiceName = decodeCp932(text);
         if (!this.fastForward) {
           this.stopVoice();
-          if (!this.input.control && !this.skipping) this.playVoice();
+          if (!this.controlled && !this.skipping) this.playVoice();
         }
         return next;
       case 0x28:
@@ -1092,7 +1152,8 @@ export class HimorogiGame {
           loop = a.u8(3) === 1;
         const effect = this.effects[channel]!;
         effect.name = decodeCp932(text);
-        if (channel === 1) this.resumedLoop = loop;
+        // On the first channel, only loops are played again.
+        effect.resumedLoop = loop || channel === 1 ? loop : null;
         if (this.fastForward) return next;
         this.playEffect(effect, loop);
         if (record.opcode === 0x2d) effect.fadeIn(this.now, a.u32(4));
@@ -1100,14 +1161,13 @@ export class HimorogiGame {
       }
       case 0x29:
       case 0x2c: {
-        const channel = a.u8(2);
-        const effect = this.effects[channel]!;
+        const effect = this.effects[a.u8(2)]!;
         if (record.opcode === 0x29) effect.reset();
         else {
           effect.name = '';
+          effect.resumedLoop = null;
           effect.fadeOut(this.now, a.u32(4));
         }
-        if (channel === 1) this.resumedLoop = null;
         return next;
       }
       case 0x2a:
@@ -1130,8 +1190,6 @@ export class HimorogiGame {
         this.name = EMPTY;
         this.voiceName = '';
         return next;
-      case 0x3b:
-        return config.isCleared(a.i8(2)) ? a.u32(4) : next;
       case 0x40:
         if (a.u8(2) !== 2) this.window.shown = a.u8(2) !== 0;
         return next;
@@ -1229,25 +1287,46 @@ export class HimorogiGame {
     return Array.from({length: operands.u8(2)}, (_, i) => sprites[operands.u8(3 + i)]!);
   }
 
-  private compare(opcode: number, left: number, right: number): boolean {
+  /**
+   * Executes an opcode that only changes a variable or jumps. Returns the offset of the next record,
+   * or null for another opcode.
+   */
+  private calculate(
+    {opcode, operands: a, next}: ScriptRecord,
+    variables: Int32Array,
+  ): number | null {
+    const jumpIf = (compare: (left: number, right: number) => boolean): number =>
+      compare(variables[a.u32(4)] ?? 0, a.i32(8)) ? a.u32(12) : next;
     switch (opcode) {
+      case 0x04:
+        variables[a.u16(2)] = a.i32(4);
+        return next;
+      case 0x05:
+        variables[a.u16(2)]! += a.i32(4);
+        return next;
       case 0x06:
-        return left === right;
+        return jumpIf((left, right) => left === right);
       case 0x07:
-        return left !== right;
+        return jumpIf((left, right) => left !== right);
       case 0x08:
-        return left > right;
+        return jumpIf((left, right) => left > right);
       case 0x09:
-        return left < right;
+        return jumpIf((left, right) => left < right);
       case 0x0a:
-        return left >= right;
+        return jumpIf((left, right) => left >= right);
+      case 0x0b:
+        return jumpIf((left, right) => left <= right);
+      case 0x0d:
+        return a.u32(4);
+      case 0x3b:
+        return this.config.isCleared(a.i8(2)) ? a.u32(4) : next;
       default:
-        return left <= right;
+        return null;
     }
   }
 
   private showMessage(text: Uint8Array): void {
-    if (text.length >= 2 && new ByteView(text).u16(0) === NAME_MARK) {
+    if (isName(text)) {
       this.name = text.slice(2);
       return;
     }
@@ -1303,6 +1382,7 @@ export class HimorogiGame {
     this.backlog.addOption(this.options[option]!.text);
     this.position = this.options[option]!.target;
     this.options = [];
+    this.unseen = null;
     this.mode = SCRIPT;
   }
 
@@ -1324,30 +1404,32 @@ export class HimorogiGame {
     );
   }
 
-  /** Ends fast-forwarding and shows the state the skipped records described (0x10028F80). */
+  /** Ends fast-forwarding, and does what follows once the scene is there. */
   private resume(then?: () => void): void {
+    this.defer(this.showPassed().then(then));
+  }
+  /** Shows the state the skipped records described (0x10028F80). */
+  private async showPassed(): Promise<void> {
     this.fastForward = false;
     // Movements that began before are over, except those without an end.
     const {sprites} = this.scene;
-    const running = sprites.filter((sprite) => sprite.runsOn);
     for (const sprite of sprites) if (!sprite.tween.endless) sprite.finishTween();
-    this.defer(
-      this.scene.prepare().then((apply) => {
-        apply();
-        for (const sprite of running) sprite.startTween(this.now);
-        this.window.resumePage();
-        this.bgm.stop();
-        if (this.bgm.name) this.playBgm(this.bgm.name, this.bgmLoops);
-        this.stopEffects();
-        if (this.resumedLoop !== null) this.playEffect(this.effects[1], this.resumedLoop);
-        then?.();
-      }),
-    );
+    const apply = await this.scene.prepare();
+    apply();
+    this.window.resumePage();
+    this.bgm.stop();
+    if (this.bgm.name) this.playBgm(this.bgm.name, this.bgmLoops);
+    this.stopEffects();
+    this.playResumedEffects();
+  }
+  private playResumedEffects(): void {
+    for (const channel of this.effects)
+      if (channel.resumedLoop !== null) this.playEffect(channel, channel.resumedLoop);
   }
 
   private preloadSprite(slot: number, name: string): void {
     const sprite = this.scene.sprites[slot]!;
-    sprite.name = name;
+    sprite.request(name);
     this.markPicture(name, 2);
     if (this.fastForward) return;
     this.defer(

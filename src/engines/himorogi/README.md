@@ -78,6 +78,20 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
 - In the gallery, a finger can drag pictures that are larger than the screen. The original scrolls them with
   the wheel only.
 - Changing the music volume does not bring back music that has faded out.
+- Fast-forwarding and skip mode stop where a scene without message numbers begins, and Control does not
+  hurry it, unless the player allows skipping unread messages, the message after it has been read, or
+  it ends the scenario with a clear flag that is set. The original passes such scenes unseen. Nothing
+  records that the last lines of the epilogues were seen, so these always count as unseen.
+- The original has a volume for eight characters and gives all others the ninth, so the tenth slider
+  of the settings does nothing. In _Printemps_, it also looks for the eighth character by a prefix that
+  no voice has. Here every slider works, and the last one is for the voices that no other has.
+- A loop of the first effect channel also plays on after loading and after a fast-forward.
+- After a fast-forward, a page of vertical text in _Printemps_ shows the messages before the current
+  one, as in later volumes. The forward button stops the voice in every volume.
+- Opening a screen ends auto and skip mode. In the original, the first click in the screen does, and is
+  lost.
+- In the original, returning to a choice forgets where movements led, so `75` can take away a sprite
+  that stands still. Here it only takes away sprites that have moved.
 - The scenario stands still while its tab is hidden; music and voices play on.
 - Text uses the browser's rendering of ＭＳ 明朝, or another Mincho font where it is missing.
 

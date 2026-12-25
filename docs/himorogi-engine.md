@@ -196,7 +196,7 @@ options. The name beside it comes from the latest line of the backlog (`0x1002A5
 | `12` | 8002 5043 5150 5850  | Set the image of sprite `u8@2`                                                                |
 | `13` | 10682 6639 7202 7904 | Place sprite `u8@2`: scale percent `s8@3`, centre x `s16@4`, top y `s16@6`. Scale 0 means 100 |
 | `B4` | 1621 1675 1662 1496  | Set the face image beside the message window                                                  |
-| `14` | 10640 8933 9014 9355 | Build the scene and crossfade to it over `u32@4` ms                                           |
+| `14` | 10640 8933 9014 9355 | Build the scene and crossfade to it over `u32@4` ms. Movements that are running go on         |
 | `9C` | 267 298 236 418      | Load sprite `u8@2` now, hidden, for a tween                                                   |
 | `72` | 549 533 373 790      | Tween start values                                                                            |
 | `73` | 549 533 373 790      | Tween end values                                                                              |
@@ -414,6 +414,10 @@ At least one frame passes per character.
 Auto mode waits for the voice to end, or `30 * (100 - autoSpeed)` ms without one. Skip mode
 stops at unread messages unless the player allows skipping them.
 
+Some scenes have no message numbers: their lines are pictures, voices and `3F`. All openings of chapters
+are among them, and scenes of up to 72 lines. The engine tests the number of the message before, so it
+passes them once that one has been read.
+
 The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255 in
 Printemps, Été and Automne.
 
@@ -578,28 +582,28 @@ A movement that was running starts over when it is loaded.
 
 `save/config.dat` is 68,308 bytes in every volume. For Printemps:
 
-| Offset     | Type       | Content                                                      |
-| ---------- | ---------- | ------------------------------------------------------------ |
-| 0          | u8         | full screen                                                  |
-| 3          | u8         | skip unread text                                             |
-| 4, 8       | u32        | text speed, auto speed                                       |
-| 12, 16, 20 | u32        | BGM, sound effect and voice volume                           |
-| 24         | u32[9]     | character volumes: `suo may rik ich rin ner yuz dar`, others |
-| 200        | u32        | window opacity, percent                                      |
-| 204        | u8         | aspect ratio in full screen: 0 keeps it, 1 stretches         |
-| 205        | u8         | stop the voice when advancing                                |
-| 206        | u8         | move the pointer to default buttons                          |
-| 207        | u8         | skip movies                                                  |
-| 208        | u8         | skip effects                                                 |
-| 209        | u8         | no shake or flash                                            |
-| 210        | u8         | from Été: the volume is finished                             |
-| 331        | u8[]       | clear flags                                                  |
-| 351        | u8[45][10] | CG flags: 1 as a background, 2 as a sprite                   |
-| 1631       | u8[][4]    | choice options taken                                         |
-| 2655       | u8[]       | read flags, by message number                                |
-| 68256      | u32        | page of the save and load screens                            |
-| 68260      | u32        | slot saved last, plus one                                    |
-| 68264      | u8[]       | flags set by `36`                                            |
+| Offset     | Type       | Content                                              |
+| ---------- | ---------- | ---------------------------------------------------- |
+| 0          | u8         | full screen                                          |
+| 3          | u8         | skip unread text                                     |
+| 4, 8       | u32        | text speed, auto speed                               |
+| 12, 16, 20 | u32        | BGM, sound effect and voice volume                   |
+| 24         | u32[10]    | character volumes, in the order of the settings      |
+| 200        | u32        | window opacity, percent                              |
+| 204        | u8         | aspect ratio in full screen: 0 keeps it, 1 stretches |
+| 205        | u8         | stop the voice when advancing                        |
+| 206        | u8         | move the pointer to default buttons                  |
+| 207        | u8         | skip movies                                          |
+| 208        | u8         | skip effects                                         |
+| 209        | u8         | no shake or flash                                    |
+| 210        | u8         | from Été: the volume is finished                     |
+| 331        | u8[]       | clear flags                                          |
+| 351        | u8[45][10] | CG flags: 1 as a background, 2 as a sprite           |
+| 1631       | u8[][4]    | choice options taken                                 |
+| 2655       | u8[]       | read flags, by message number                        |
+| 68256      | u32        | page of the save and load screens                    |
+| 68260      | u32        | slot saved last, plus one                            |
+| 68264      | u8[]       | flags set by `36`                                    |
 
 ## Differences between volumes
 

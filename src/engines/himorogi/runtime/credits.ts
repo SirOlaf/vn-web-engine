@@ -92,7 +92,10 @@ export class CreditsScreen {
     const {duration} = this.stages[this.stage]!;
     this.progress = Math.min(1, elapsed / duration);
     if (elapsed < duration) return false;
-    if (this.stage === this.stages.length - 1) return true;
+    if (this.stage === this.stages.length - 1) {
+      input.clear();
+      return true;
+    }
     this.stage++;
     this.started = now;
     this.progress = 0;
