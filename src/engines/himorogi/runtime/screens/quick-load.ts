@@ -3,6 +3,7 @@ import type {HimorogiImage} from '../host.js';
 import {Notice, QUICK_LOADING} from '../notice.js';
 import {ANSWERS, drawAnswer, drawQuestion} from './confirm.js';
 import {
+  fadeAlpha,
   flash,
   hoveredArea,
   Stage,
@@ -84,7 +85,7 @@ export class QuickLoadPrompt implements Screen {
 
   draw(): void {
     const {context, parts, phase, stage} = this;
-    const alpha = phase === 'open' ? stage.alpha : phase === 'close' ? 255 - stage.alpha : 255;
+    const alpha = fadeAlpha(phase, stage);
     drawQuestion(context, parts, [321, 101], 170, alpha);
     if (this.hovered < 0 || phase === 'close') return;
     if (phase === 'chosen') drawAnswer(context, parts, this.hovered, 325, 0, flash(stage.progress));
@@ -111,13 +112,8 @@ export class QuickLoadNotice implements Screen {
   update(now: number): ScreenAction | null {
     this.notice.update(now);
     if (this.notice.shown) return null;
-    const {context} = this;
-    context.input.clear();
-    return {
-      kind: 'restore',
-      state: this.state,
-      crossfade: context.revision.layout.loadsBehindBlack ? undefined : LOAD_CROSSFADE,
-    };
+    this.context.input.clear();
+    return {kind: 'restore', state: this.state, crossfade: LOAD_CROSSFADE};
   }
   draw(): void {
     this.notice.draw(this.context.host.canvas, this.parts);

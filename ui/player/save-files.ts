@@ -1,3 +1,5 @@
+import {IndexedDbStore} from '../../src/platform/store.js';
+
 export interface SaveFileEntry {
   readonly id: string;
   readonly label: string;
@@ -22,4 +24,47 @@ export interface SaveFilesAdapter {
     bytes: Uint8Array,
     selected: string | null,
   ): Promise<{id: string | null; message: string}>;
+}
+
+export interface FlatSaveFiles {
+  /** File types the import picker offers. */
+  readonly accept: string;
+  /** The name a file is stored under. */
+  key?(name: string): string;
+  /** Throws when a file is not one of the game's. */
+  check(name: string, bytes: Uint8Array): void;
+}
+
+/** The save files of the title open in the player, which are the records of one store. */
+export function flatSaveFiles(
+  namespace: readonly string[] | null,
+  {accept, key = (name) => name, check}: FlatSaveFiles,
+): SaveFilesAdapter {
+  const withStore = async <T>(work: (store: IndexedDbStore) => Promise<T>): Promise<T> => {
+    const store = await IndexedDbStore.open(namespace!);
+    try {
+      return await work(store);
+    } finally {
+      store.close();
+    }
+  };
+  return {
+    accept,
+    unavailable: namespace ? null : 'Open the game folder in the player to manage its saves.',
+    emptyLabel: 'No browser saves yet',
+    async list() {
+      const names = await withStore((store) => store.keys());
+      return names.sort().map((name) => ({id: name, label: name}));
+    },
+    async read(id) {
+      const bytes = await withStore((store) => store.get(key(id)));
+      if (!bytes) throw new Error('This file has not been saved yet.');
+      return {name: id, bytes};
+    },
+    async import(name, bytes) {
+      check(name, bytes);
+      await withStore((store) => store.put(key(name), bytes));
+      return {id: key(name), message: `${name} imported.`};
+    },
+  };
 }

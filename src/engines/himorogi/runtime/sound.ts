@@ -1,3 +1,5 @@
+import type {HimorogiConfig} from '../config.js';
+import type {HimorogiRevision} from '../revision.js';
 import type {HimorogiHost, HimorogiSound} from './host.js';
 
 /** A sound with the engine's linear volume fades (0x10013720). */
@@ -79,14 +81,22 @@ export class SoundChannel {
   loops = false;
   private sound: ScriptSound | null = null;
 
-  constructor(private readonly host: HimorogiHost) {}
+  constructor(
+    private readonly host: HimorogiHost,
+    private readonly folder: 'bgm' | 'se',
+    /** The player's volume setting, of which the channel plays its percentage. */
+    private readonly setting: () => number,
+  ) {}
 
   /** Something was started here and not stopped, although it may be over or silent. */
   get playing(): boolean {
     return this.sound !== null;
   }
-  play(path: string, loop: boolean, volume: number): void {
+  /** Plays what the script asked for, or another file in its place. */
+  play(name = this.name, loop = this.loops): void {
     this.stop();
+    const volume = this.volume;
+    const path = `${this.folder}/${name}.ogg`;
     this.sound = new ScriptSound(this.host.playSound(path, loop, volume), volume);
   }
   stop(): void {
@@ -105,12 +115,54 @@ export class SoundChannel {
   fadeOut(now: number, duration: number): void {
     this.sound?.fadeOut(now, duration);
   }
-  /** `volume` is the player's setting, of which the channel plays its percentage. */
-  update(now: number, volume: number): void {
+  update(now: number): void {
     this.sound?.update(now);
-    if (this.level.update(now)) this.setVolume(volume);
+    if (this.level.update(now)) this.refreshVolume();
+  }
+  /** Follows the player's setting and the level. */
+  refreshVolume(): void {
+    this.sound?.setVolume(this.volume);
+  }
+  private get volume(): number {
+    return this.level.of(this.setting());
+  }
+}
+
+/** The voice of a message, or of a screen. */
+export class VoiceChannel {
+  private sound: HimorogiSound | null = null;
+
+  constructor(
+    private readonly host: HimorogiHost,
+    private readonly config: HimorogiConfig,
+    private readonly revision: Pick<HimorogiRevision, 'voices' | 'revealed'>,
+  ) {}
+
+  /** Something was started here and not stopped, although it may be over. */
+  get playing(): boolean {
+    return this.sound !== null;
+  }
+  /** Plays a line at the volume of its character. An empty name only ends the one before. */
+  say(name: string): void {
+    if (!name) return this.stop();
+    const {revealed, voices} = this.revision;
+    const listed = voices.indexOf(name.slice(0, 3).toLowerCase());
+    const unknown = revealed && listed >= revealed.from && !this.config.flag(revealed.flag);
+    const character = listed < 0 || unknown ? voices.length : listed;
+    this.play(name, this.config.voiceVolume(character));
+  }
+  play(name: string, volume: number): void {
+    this.stop();
+    this.sound = this.host.playSound(`voice/${name}.ogg`, false, volume);
   }
   setVolume(volume: number): void {
-    this.sound?.setVolume(this.level.of(volume));
+    this.sound?.setVolume(volume);
+  }
+  ended(): boolean {
+    return this.sound?.ended() ?? false;
+  }
+  stop(): void {
+    this.sound?.stop();
+    this.sound = null;
   }
 }

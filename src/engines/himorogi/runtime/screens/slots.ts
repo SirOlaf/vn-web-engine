@@ -216,18 +216,10 @@ export class SlotScreen extends PageScreen {
       if (context.config.lastSave === slot)
         blit(context, parts, [area[0], area[1] + 12], 12, 80, 554, 0, alpha);
     });
-    if (this.hoveredPage >= 0)
-      blit(
-        context,
-        parts,
-        PAGE_AREAS[this.hoveredPage]!,
-        20,
-        20,
-        25 * this.hoveredPage,
-        208,
-        alpha,
-      );
-    blit(context, parts, PAGE_AREAS[this.page]!, 20, 20, 25 * this.page, 208, alpha);
+    for (const page of [this.hoveredPage, this.page]) {
+      const area = PAGE_AREAS[page];
+      if (area) blit(context, parts, area, 20, 20, 25 * page, 208, alpha);
+    }
     if (this.closing) blit(context, parts, CLOSE_AREA, 37, 35, 260, 208, alpha);
     if (this.flashing) blit(context, parts, CLOSE_AREA, 37, 35, 300, 208, this.flashAlpha);
     this.dialog?.draw(pictures.panel, this.snapshot ? 0 : 208);

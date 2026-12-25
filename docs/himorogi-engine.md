@@ -129,7 +129,7 @@ the script; other modes wait.
 | 39, 41   | credits                                                    |
 | 40       | fade the message window                                    |
 
-Hiver renumbers the later modes: window fade is 41, credits are 40 and 42, and an investigation is 37. Modes belong in a per-volume table, not in shared code.
+Hiver renumbers the later modes: window fade is 41, credits are 40 and 42, and an investigation is 37. The modes a save can hold have the same numbers in every volume; `save-data.ts` lists them.
 
 ## Opcodes
 
@@ -691,8 +691,7 @@ level. Handler changes that alter behaviour:
 Shared engine: archives, script parsing and execution, scene, tweens, text, audio, and the
 message, choice and wait modes.
 
-Per-volume revision, selected by the `Script.dll` hash: mode numbers, opcode variants, save
-layout, character voice table, CG table, gauge, and every menu or extras screen.
+Per-volume revision, selected by the `Script.dll` hash: opcode variants, save layout, character voice table, CG table, and every menu or extras screen.
 
 Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical forms. See
 `src/formats`, `src/audio`, `src/video` and `src/text`.

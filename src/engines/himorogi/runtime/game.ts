@@ -55,8 +55,9 @@ import {SlotScreen} from './screens/slots.js';
 import {loadStartup} from './screens/startup.js';
 import {TitleScreen} from './screens/title.js';
 import {VoicesScreen} from './screens/voices.js';
+import {pageLines, prefetchScenes, recordsBefore} from './script-scan.js';
 import {Shake} from './shake.js';
-import {SoundChannel} from './sound.js';
+import {SoundChannel, VoiceChannel} from './sound.js';
 import {MessageLayout} from './text-layout.js';
 
 /** Frames per second set by every launcher. Each frame executes one script record. */
@@ -142,7 +143,7 @@ export class HimorogiGame {
   private chapter = 0;
   private voiceName = '';
   private readonly bgm: SoundChannel;
-  private voice: HimorogiSound | null = null;
+  private readonly voice: VoiceChannel;
   private readonly effects: readonly [SoundChannel, SoundChannel];
   private system: HimorogiSound | null = null;
 
@@ -167,7 +168,7 @@ export class HimorogiGame {
   private mask = 0;
   private region = 0;
   private readonly examined = new Uint8Array(SEARCH_REGIONS);
-  private investigation: {readonly mask: number; readonly screen: Investigation} | null = null;
+  private investigation: Investigation | null = null;
   private pointerShown = true;
   /** An ending is played again by itself (scene+432). */
   private replaying = false;
@@ -189,12 +190,14 @@ export class HimorogiGame {
     this.scene = new Scene(host, revision.independentMovements);
     this.window = new MessageWindow(host, config, revision);
     this.notice = new Notice(QUICK_SAVED, revision.layout.noticeStay);
-    this.bgm = new SoundChannel(host);
-    this.effects = [new SoundChannel(host), new SoundChannel(host)];
+    const effects = (): SoundChannel => new SoundChannel(host, 'se', () => config.effectVolume);
+    this.bgm = new SoundChannel(host, 'bgm', () => config.bgmVolume);
+    this.effects = [effects(), effects()];
+    this.voice = new VoiceChannel(host, config, revision);
     this.context = this.screenContext();
     revision.pictures.forEach((row, i) =>
       row.forEach((name, j) => {
-        if (name) this.pictures.set(name.toLowerCase(), pictureIndex(i, j));
+        this.pictures.set(name.toLowerCase(), pictureIndex(i, j));
       }),
     );
   }
@@ -251,7 +254,7 @@ export class HimorogiGame {
     this.variables.fill(0);
     this.backlog.restore([]);
     this.bgm.reset();
-    this.stopVoice();
+    this.voice.stop();
     for (const effect of this.effects) {
       effect.reset();
       effect.loops = false;
@@ -261,9 +264,7 @@ export class HimorogiGame {
     this.lastMessage = this.name = EMPTY;
     this.voiceName = '';
     this.bgm.loops = true;
-    this.mask = this.region = 0;
-    this.examined.fill(0);
-    this.investigation = null;
+    this.forgetSearch();
     this.options = [];
     this.history = [];
     this.replaying = false;
@@ -283,8 +284,8 @@ export class HimorogiGame {
     this.notice.update(now);
     for (const sprite of this.scene.sprites)
       sprite.updateTween(now, this.controlled || this.config.skipEffects || this.skipping);
-    this.bgm.update(now, this.config.bgmVolume);
-    for (const effect of this.effects) effect.update(now, this.config.effectVolume);
+    this.bgm.update(now);
+    for (const effect of this.effects) effect.update(now);
     if (this.crossfade && now - this.crossfade.started >= this.crossfade.duration)
       this.crossfade = null;
     const examining = this.mode.kind === 'search' && !this.screens.length && !this.pending;
@@ -394,7 +395,7 @@ export class HimorogiGame {
 
   private stopSounds(): void {
     this.bgm.stop();
-    this.stopVoice();
+    this.voice.stop();
     this.stopEffects();
     this.system?.stop();
   }
@@ -491,7 +492,7 @@ export class HimorogiGame {
           if (this.updateWindow()) return;
           if (input.wheel > 0) return this.openScreen('backlog');
         }
-        const chosen = mode.screen.update(input, this.now, config.skipEffects);
+        const chosen = mode.screen.update(this.now);
         if (chosen !== null) this.choose(mode, chosen);
         return;
       }
@@ -546,8 +547,8 @@ export class HimorogiGame {
   /** Auto mode goes on after the voice, or after a delay without one. */
   private autoAdvances(since: number): boolean {
     const delay = 30 * (100 - this.config.autoSpeed);
-    const done = this.voice ? this.voice.ended() : this.now - since > delay;
-    if (done) this.stopVoice();
+    const done = this.voice.playing ? this.voice.ended() : this.now - since > delay;
+    if (done) this.voice.stop();
     return done;
   }
 
@@ -598,7 +599,7 @@ export class HimorogiGame {
   private finishMessage(layout?: MessageLayout): void {
     for (const sprite of this.scene.sprites) sprite.endMessage();
     this.config.markRead(this.message);
-    if (this.config.stopVoice) this.stopVoice();
+    if (this.config.stopVoice) this.voice.stop();
     this.voiceName = '';
     this.name = EMPTY;
     this.unseen = null;
@@ -657,7 +658,7 @@ export class HimorogiGame {
         this.interfaceShown = false;
         break;
       case 'voice':
-        this.playVoice();
+        this.voice.say(this.voiceName);
         break;
       case 'skip':
         this.skipMode = !this.skipMode;
@@ -668,7 +669,7 @@ export class HimorogiGame {
         this.skipMode = false;
         break;
       case 'forward':
-        this.stopVoice();
+        this.voice.stop();
         this.fastForward = true;
         break;
       case 'rewind':
@@ -699,17 +700,11 @@ export class HimorogiGame {
       soundEnded: () => this.system?.ended() ?? true,
       stopSound: () => this.system?.stop(),
       music: {
-        play: (name) => (name === null ? this.bgm.stop() : this.playBgm(name)),
+        play: (name) => (name === null ? this.bgm.stop() : this.bgm.play(name, true)),
         fadeOut: (duration) => this.bgm.fadeOut(this.now, duration),
-        refreshVolume: () => this.bgm.setVolume(config.bgmVolume),
+        refreshVolume: () => this.bgm.refreshVolume(),
       },
-      voice: {
-        say: (name) => this.playVoice(name),
-        play: (name, volume) => this.startVoice(name, volume),
-        setVolume: (volume) => this.voice?.setVolume(volume),
-        ended: () => this.voice?.ended() ?? false,
-        stop: () => this.stopVoice(),
-      },
+      voice: this.voice,
       crossfade: (duration) => this.beginCrossfade(duration),
       crossfading: () => {
         if (this.crossfade && endsEffects({input, config})) {
@@ -805,7 +800,7 @@ export class HimorogiGame {
     this.screens.splice(0, this.screens.length, title);
     if (!opening) return;
     this.reset();
-    this.playBgm(titleTrack(this.context));
+    this.bgm.play(titleTrack(this.context), true);
   }
 
   // Saves.
@@ -968,7 +963,7 @@ export class HimorogiGame {
     this.bgm.loops = state.bgmLoops;
     this.bgm.level.set(state.levels[0]);
     this.effects[1].level.set(state.levels[1]);
-    if (state.bgm) this.playBgm(state.bgm, state.bgmLoops);
+    if (state.bgm) this.bgm.play();
     this.effects.forEach((channel, i) => {
       channel.name = state.effects[i]!;
       channel.loops = (state.effectLoops ?? before.loops)[i]!;
@@ -983,7 +978,8 @@ export class HimorogiGame {
     if (state.mode === 'message') {
       this.name = state.speaker;
       this.voiceName = this.backlog.last?.voice ?? '';
-      const page = state.windowStyle ? this.pageLines(state.pageMessages, before.unshown) : [];
+      const {lines} = this.backlog;
+      const page = state.windowStyle ? pageLines(lines, state.pageMessages, before.unshown) : [];
       const messages = page.length ? page : [state.message];
       const layout = this.window.restore(messages, state.speaker);
       this.mode = {kind: 'message', layout, phase: 'shown', since: this.now};
@@ -994,28 +990,16 @@ export class HimorogiGame {
       this.showChoice(state.choice, true);
     } else if (state.mode === 'click') this.waitForClick(WINDOW_USED);
     else if (search) {
-      this.investigation = {mask: this.mask, screen: search};
+      this.investigation = search;
       this.mode = {kind: 'search', screen: search};
     }
-    this.prefetch(this.position);
-  }
-  /** The latest messages of the backlog, without the `unshown` lines that only it holds. */
-  private pageLines(count: number, unshown: readonly Uint8Array[]): Uint8Array[] {
-    const page: Uint8Array[] = [],
-      left = unshown.map(String);
-    for (const {text} of [...this.backlog.lines].reverse()) {
-      if (page.length === count) break;
-      const at = left.lastIndexOf(String(text));
-      if (at >= 0) left.splice(at, 1);
-      else page.unshift(text);
-    }
-    return page;
+    prefetchScenes(this.host, this.script, this.position);
   }
   /** Loads what a save needs. Fails before anything of the running scenario changes. */
   private async prepareRestore(state: ScenarioState) {
     const script = await this.host.readScript(state.script);
     if (!script) throw new Error(`The script ${state.script} is missing.`);
-    const before = this.recordsBefore(script, state);
+    const before = recordsBefore(script, state);
     const color = state.color ?? before.color;
     const [show, search] = await Promise.all([
       this.scene.restore(state, state.solid ? color : null),
@@ -1026,48 +1010,16 @@ export class HimorogiGame {
     await this.window.select(state.windowStyle); // Changes the window only once it is loaded.
     return {script, before, show, search};
   }
-  /**
-   * What the records before a position set that a save leaves out: the message number, the colour
-   * of a background, whether the effect channels loop, and the lines since the page of text
-   * began that only the backlog shows. The engine keeps the number and the colour from before
-   * loading.
-   *
-   * Throws when the save continues where its script has no record, which would stop the game later.
-   */
-  private recordsBefore(
-    script: Uint8Array,
-    {mode, position, options}: ScenarioState,
-  ): {message: number; color: number; loops: boolean[]; unshown: Uint8Array[]} {
-    const choosing = mode === 'choice';
-    const places = new Set([position, ...(choosing ? options.map(({target}) => target) : [])]);
-    const found = {message: 0, color: 0, loops: [false, true], unshown: [] as Uint8Array[]};
-    let at = 0;
-    for (; places.size && at < script.length;) {
-      places.delete(at);
-      const {opcode, operands: a, text, next} = readScriptRecord(script, at);
-      if (at >= position) {
-        // Only the places the options lead to are still looked for.
-      } else if (opcode === 0x0c) found.message = a.u32(4);
-      else if (opcode === 0x16) found.color = a.u32(4) & 0xffffff;
-      else if (opcode === 0x28 || opcode === 0x2d) found.loops[a.i8(2)] = a.u8(3) === 1;
-      else if (opcode === 0x4c || opcode === 0xb6) found.unshown = [];
-      else if (opcode === 0x3f) found.unshown.push(new ByteView(text).cString(0, text.length));
-      at = next;
-    }
-    // Returning to an investigation (0x8b) can be the final record of its script; search() reloads.
-    if (mode === 'search') places.delete(at);
-    if (places.size || (choosing && !options.length))
-      throw new Error('It does not match its script.');
-    return found;
-  }
-
   // Script.
 
   private execute(): void {
     // Fast-forwarding runs until something clears it; loading a script ends the loop too.
     do {
       if (this.looksAhead()) return;
-      this.position = this.run(readScriptRecord(this.script, this.position));
+      const record = readScriptRecord(this.script, this.position);
+      const next = this.calculate(record, this.variables);
+      if (next === null) this.run(record);
+      this.position = next ?? record.next;
     } while (this.fastForward && !this.pending && this.mode.kind === 'script');
   }
 
@@ -1143,64 +1095,57 @@ export class HimorogiGame {
     this.scriptName = name;
     this.position = 0;
     this.unseen = null;
-    this.prefetch(0);
+    prefetchScenes(this.host, script, 0);
   }
 
-  /** Executes a record and returns the offset of the next one (0x1001A5D0). */
-  private run(record: ScriptRecord): number {
-    const {operands: a, next} = record;
+  /** Executes a record that neither calculates nor jumps (0x1001A5D0). */
+  private run(record: ScriptRecord): void {
+    const {operands: a} = record;
     const text = new ByteView(record.text).cString(0, record.text.length);
     const {scene, config} = this;
-    const calculated = this.calculate(record, this.variables);
-    if (calculated !== null) return calculated;
     switch (record.opcode) {
       case 0x00:
-        this.showMessage(text);
-        return next;
+        return this.showMessage(text);
       case 0x01:
-        this.endScenario();
-        return next;
+        return this.endScenario();
       case 0x02:
         // An ending that is played again has a script of its own.
         if (!this.replaying) this.defer(this.loadScript(decodeCp932(text)));
-        return next;
+        return;
       case 0x0c:
         this.message = a.u32(4);
         this.unseen = false;
         if (this.fastForward && !config.skipUnread && !config.isRead(this.message)) this.resume();
-        return next;
+        return;
       case 0x0e:
         if (!this.fastForward) this.mode = {kind: 'wait', until: this.now + a.u32(4)};
-        return next;
+        return;
       case 0x0f: {
         const name = decodeCp932(text);
         scene.setBackground(name, null);
         this.markPicture(name, 1);
         if (!this.fastForward) this.saveProgress();
-        return next;
+        return;
       }
       case 0x10:
-        scene.setBackground(decodeCp932(text), null);
-        return next;
+        return scene.setBackground(decodeCp932(text), null);
       case 0x11:
-        scene.clearSprites();
-        return next;
+        return scene.clearSprites();
       case 0x12:
         scene.sprites[a.i8(2)]!.name = decodeCp932(text);
-        return next;
+        return;
       case 0x13: {
         const sprite = scene.sprites[a.i8(2)]!;
         sprite.scale = a.i8(3);
         sprite.x = a.i16(4);
         sprite.y = a.i16(6);
-        return next;
+        return;
       }
       case 0x14:
-        if (!this.fastForward) this.changeScene(Math.max(1, a.u32(4)), next);
-        return next;
+        if (!this.fastForward) this.changeScene(Math.max(1, a.u32(4)), record.next);
+        return;
       case 0x16:
-        scene.setBackground('', a.u32(4) & 0xffffff);
-        return next;
+        return scene.setBackground('', a.u32(4) & 0xffffff);
       case 0x1b: {
         const choice = a.u8(2);
         const show = (): void => {
@@ -1208,61 +1153,59 @@ export class HimorogiGame {
         };
         if (this.fastForward) this.resume(show);
         else show();
-        return next;
+        return;
       }
       case 0x1c:
         this.options = [];
         // The question stays in the window behind the options.
         this.window.showText(this.lastMessage, this.backlog.last?.name ?? EMPTY);
         this.choicePosition = record.offset;
-        return next;
+        return;
       case 0x1d:
         if (this.options.length < 4) this.options.push({text: text.slice(), target: a.u32(4)});
-        return next;
+        return;
       case 0x1e:
-        config.setExtra(a.u8(2), a.u8(3));
-        return next;
+        return config.setExtra(a.u8(2), a.u8(3));
       case 0x21:
         config.setCleared(a.i8(2));
         this.saveProgress();
-        return next;
+        return;
       case 0x57:
         if (!this.replaying) config.recordCompletion(this.revision, a.u8(2));
         this.saveProgress();
-        return next;
+        return;
       case 0x22:
       case 0x25: {
         this.bgm.name = decodeCp932(text);
         // 25 has the flag too, but the engine takes that of the latest 22 (0x1001F290 of Automne).
         if (record.opcode === 0x22) this.bgm.loops = this.revision.loopsAllMusic || a.u8(3) === 1;
-        if (this.fastForward) return next;
-        this.playBgm(this.bgm.name, this.bgm.loops);
+        if (this.fastForward) return;
+        this.bgm.play();
         if (record.opcode === 0x25) this.bgm.fadeIn(this.now, a.u32(4));
-        return next;
+        return;
       }
       case 0x23:
-        this.bgm.reset();
-        return next;
+        return this.bgm.reset();
       case 0x24:
         this.bgm.name = '';
         this.bgm.fadeOut(this.now, a.u32(4));
-        return next;
+        return;
       case 0x27:
         this.voiceName = decodeCp932(text);
         if (!this.fastForward) {
-          this.stopVoice();
-          if (!this.controlled && !this.skipping) this.playVoice();
+          this.voice.stop();
+          if (!this.controlled && !this.skipping) this.voice.say(this.voiceName);
         }
-        return next;
+        return;
       case 0x28:
       case 0x2d: {
         const effect = this.effects[a.i8(2)]!;
         effect.name = decodeCp932(text);
         effect.loops = a.u8(3) === 1;
-        if (this.fastForward) return next;
-        this.playEffect(effect);
+        if (this.fastForward) return;
+        effect.play();
         if (record.opcode === 0x2d) effect.fadeIn(this.now, a.u32(4));
-        return next;
+        return;
       }
       case 0x29:
       case 0x2c: {
@@ -1273,41 +1216,39 @@ export class HimorogiGame {
           effect.name = '';
           effect.fadeOut(this.now, a.u32(4));
         }
-        return next;
+        return;
       }
       case 0x2a:
-        if (a.u8(2) !== 0 || this.autoMode) this.stopVoice();
-        return next;
+        if (a.u8(2) !== 0 || this.autoMode) this.voice.stop();
+        return;
       case 0x35:
         if (!this.fastForward) this.window.animateGauge(a.u8(3), this.now);
-        return next;
+        return;
       case 0x36:
-        config.setFlag(a.u8(2), a.u8(3));
-        return next;
+        return config.setFlag(a.u8(2), a.u8(3));
       case 0x3a:
         this.ending = a.u8(2);
-        return next;
+        return;
       case 0xb8:
         this.chapter = a.u8(3);
-        return next;
+        return;
       case 0x3f: // Only the backlog shows this line, which takes the speaker and the voice.
         this.backlog.add({text: text.slice(), name: this.name, voice: this.voiceName});
         if (this.revision.backlogSetsQuestion) this.lastMessage = text.slice();
         this.name = EMPTY;
         this.voiceName = '';
-        return next;
+        return;
       case 0x40:
         if (a.u8(2) !== 2) this.window.shown = a.u8(2) !== 0;
-        return next;
+        return;
       case 0x4c:
-        this.window.clearPage();
-        return next;
+        return this.window.clearPage();
       case 0x4d: {
         const show = a.u8(3) !== 0;
         // Fast-forwarding runs on without waiting for the fade (0x1001A560).
         if (this.fastForward) {
           this.window.shown = show;
-          return next;
+          return;
         }
         if (show) {
           this.window.shown = true;
@@ -1319,83 +1260,74 @@ export class HimorogiGame {
           duration: Math.max(1, a.u32(4)),
           show,
         };
-        return next;
+        return;
       }
       case 0x50:
         if (!this.fastForward && !config.noShake) this.shake = new Shake(a, this.now);
-        return next;
+        return;
       case 0x51:
         if (!this.fastForward) this.shake = null;
-        return next;
+        return;
       case 0x54:
         if (!this.fastForward) {
           this.input.clear();
           this.waitForClick(a.u8(3));
         }
-        return next;
+        return;
       case 0x5d:
         this.mask = a.u8(2);
         this.region = 0;
         this.beginSearch();
-        return next;
+        return;
       case 0x5e:
-        this.mask = this.region = 0;
-        this.examined.fill(0);
-        this.investigation = null;
-        return next;
+        return this.forgetSearch();
       case 0x61:
         this.examined[a.u8(2)] = a.u8(3);
-        return next;
+        return;
       case 0x83:
         if (!this.fastForward) this.mode = {kind: 'flash', flash: new Flash(a, this.now)};
-        return next;
+        return;
       case 0x8b:
-        this.beginSearch();
-        return next;
+        return this.beginSearch();
       case 0x72:
         scene.sprites[a.u8(3)]?.tween.setStart(a);
-        return next;
+        return;
       case 0x73:
         scene.sprites[a.u8(2)]?.tween.setEnd(a);
-        return next;
+        return;
       case 0x74:
       case 0xbf:
         for (const sprite of record.opcode === 0xbf ? this.listedSprites(a) : scene.sprites)
           if (this.fastForward) sprite.passTween(this.now);
           else sprite.startTween(this.now);
-        return next;
+        return;
       case 0x75:
       case 0xc0:
         for (const sprite of record.opcode === 0xc0 ? this.listedSprites(a) : scene.sprites)
           sprite.endTween();
-        return next;
+        return;
       case 0x9c:
-        this.preloadSprite(a.i8(2), decodeCp932(text));
-        return next;
+        return this.preloadSprite(a.i8(2), decodeCp932(text));
       case 0xb2:
-        this.playMovie(a.u32(4) + 1);
-        return next;
+        return this.playMovie(a.u32(4) + 1);
       case 0xb3:
         if (!this.fastForward) this.startCredits(a.u8(3));
-        return next;
+        return;
       case 0xb4:
         scene.face = decodeCp932(text);
-        return next;
+        return;
       case 0xb6:
-        this.defer(this.window.select(a.u8(2)));
-        return next;
+        return this.defer(this.window.select(a.u8(2)));
       case 0xba:
         this.fastForward = false;
-        return next;
+        return;
       // The volumes of the music and of the second effect channel, down and up.
       case 0xbb:
       case 0xbc:
-        this.changeLevel(this.bgm, a.u8(record.opcode === 0xbb ? 3 : 2), a.u32(4));
-        return next;
+        return this.changeLevel(this.bgm, a.u8(record.opcode === 0xbb ? 3 : 2), a.u32(4));
       case 0xbd:
       case 0xbe:
-        this.changeLevel(this.effects[1], a.u8(3), a.u32(4));
-        return next;
+        return this.changeLevel(this.effects[1], a.u8(3), a.u32(4));
       default:
         return this.unsupported(record);
     }
@@ -1493,19 +1425,17 @@ export class HimorogiGame {
     this.choice = choice;
     const state = this.revision.rewinds ? this.captureChoice(this.choicePosition) : null;
     const screen = new ChoiceScreen(
-      this.host,
+      this.context,
       this.window.choicePictures,
-      choice,
       this.options,
       this.options.map((_, i) => this.config.isChosen(choice, i)),
-      (name) => this.playSystem(name),
       ready,
     );
     this.mode = {kind: 'choice', screen, state};
   }
-  private choose({screen, state}: Mode & {kind: 'choice'}, option: number): void {
+  private choose({state}: Mode & {kind: 'choice'}, option: number): void {
     this.input.clear();
-    this.config.markChosen(screen.choice, option);
+    this.config.markChosen(this.choice, option);
     if (state) this.history.push(state);
     this.saveProgress();
     this.window.clearText();
@@ -1526,10 +1456,9 @@ export class HimorogiGame {
   private beginSearch(): void {
     const {mask} = this;
     const load = async (): Promise<Investigation> => {
-      if (this.investigation?.mask === mask) return this.investigation.screen;
-      const screen = await Investigation.load(this.host, mask);
-      this.investigation = {mask, screen};
-      return screen;
+      if (this.investigation?.number !== mask)
+        this.investigation = await Investigation.load(this.host, mask);
+      return this.investigation;
     };
     const show = async (): Promise<void> => {
       const screen = this.fastForward
@@ -1539,6 +1468,11 @@ export class HimorogiGame {
       this.mode = {kind: 'search', screen};
     };
     this.defer(show());
+  }
+  private forgetSearch(): void {
+    this.mask = this.region = 0;
+    this.examined.fill(0);
+    this.investigation = null;
   }
   /** Runs the script for what the player examines. */
   private search(screen: Investigation): void {
@@ -1566,7 +1500,7 @@ export class HimorogiGame {
         this.beginCrossfade(duration);
         apply();
         this.mode = {kind: 'crossfade'};
-        this.prefetch(next);
+        prefetchScenes(this.host, this.script, next);
       }),
     );
   }
@@ -1585,12 +1519,12 @@ export class HimorogiGame {
     apply();
     this.window.resumePage();
     this.bgm.stop();
-    if (this.bgm.name) this.playBgm(this.bgm.name, this.bgm.loops);
+    if (this.bgm.name) this.bgm.play();
     this.stopEffects();
     this.playResumedEffects();
   }
   private playResumedEffects(): void {
-    for (const channel of this.effects) if (channel.name && channel.loops) this.playEffect(channel);
+    for (const channel of this.effects) if (channel.name && channel.loops) channel.play();
   }
 
   private preloadSprite(slot: number, name: string): void {
@@ -1604,21 +1538,6 @@ export class HimorogiGame {
         this.saveProgress();
       }),
     );
-  }
-
-  /** Requests the pictures of the coming scenes, so crossfades start without a pause. */
-  private prefetch(position: number): void {
-    let scenes = 0;
-    for (let steps = 0; steps < 400 && scenes < 3 && position < this.script.length; steps++) {
-      const record = readScriptRecord(this.script, position);
-      position = record.next;
-      const {opcode} = record;
-      if (opcode === 0x14) scenes++;
-      else if (opcode === 0x0f || opcode === 0x10)
-        this.host.prefetchImage(`bgimage/${decodeCp932(record.text)}`);
-      else if (opcode === 0x12 || opcode === 0x9c || opcode === 0xb4)
-        this.host.prefetchImage(`fgimage/${decodeCp932(record.text)}`);
-    }
   }
 
   private markPicture(name: string, how: 1 | 2): void {
@@ -1660,7 +1579,7 @@ export class HimorogiGame {
     this.bgm.stop();
     this.defer(
       CreditsScreen.load(this.context, credits, skippable).then((screen) => {
-        this.playBgm(credits.music, false);
+        this.bgm.play(credits.music, false);
         this.mode = {kind: 'credits', screen};
       }),
     );
@@ -1668,49 +1587,20 @@ export class HimorogiGame {
 
   // Sound.
 
-  /** Plays a track, which is not always the one the script asked for. */
-  private playBgm(name: string, loop = true): void {
-    this.bgm.play(`bgm/${name}.ogg`, loop, this.bgm.level.of(this.config.bgmVolume));
-  }
-  /** Plays the effect of a channel. */
-  private playEffect(channel: SoundChannel): void {
-    channel.play(
-      `se/${channel.name}.ogg`,
-      channel.loops,
-      channel.level.of(this.config.effectVolume),
-    );
-  }
   /**
    * Changes the level of a channel that plays something. A sound that fast-forwarding passed only
    * starts when it stops, at the level it has by then.
    */
   private changeLevel(channel: SoundChannel, percent: number, duration: number): void {
-    const {bgmVolume, effectVolume} = this.config;
     if (!this.fastForward) {
       if (channel.playing) channel.level.rampTo(percent, this.now, duration);
     } else if (channel.playing || channel.name) {
       channel.level.set(percent);
-      channel.setVolume(channel === this.bgm ? bgmVolume : effectVolume);
+      channel.refreshVolume();
     }
   }
   private stopEffects(): void {
     for (const effect of this.effects) effect.stop();
-  }
-  private playVoice(name = this.voiceName): void {
-    if (!name) return this.stopVoice();
-    const {revealed, voices} = this.revision;
-    const listed = voices.indexOf(name.slice(0, 3).toLowerCase());
-    const unknown = revealed && listed >= revealed.from && !this.config.flag(revealed.flag);
-    const character = listed < 0 || unknown ? voices.length : listed;
-    this.startVoice(name, this.config.voiceVolume(character));
-  }
-  private startVoice(name: string, volume: number): void {
-    this.stopVoice();
-    this.voice = this.host.playSound(`voice/${name}.ogg`, false, volume);
-  }
-  private stopVoice(): void {
-    this.voice?.stop();
-    this.voice = null;
   }
   private playSystem(name: string): void {
     this.system?.stop();

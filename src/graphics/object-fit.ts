@@ -20,3 +20,13 @@ export function objectFitPlacement(
     offsetY: (rect.height - height * scaleY) / 2,
   };
 }
+
+/** The canvas pixel under a mouse event, which can be outside the canvas. */
+export function canvasPoint(canvas: HTMLCanvasElement, event: MouseEvent): {x: number; y: number} {
+  const rect = canvas.getBoundingClientRect();
+  const fit = objectFitPlacement(canvas, rect, canvas.width, canvas.height);
+  return {
+    x: Math.floor((event.clientX - rect.left - fit.offsetX) / (fit.scaleX || 1)),
+    y: Math.floor((event.clientY - rect.top - fit.offsetY) / (fit.scaleY || 1)),
+  };
+}

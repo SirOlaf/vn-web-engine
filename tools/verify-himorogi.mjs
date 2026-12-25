@@ -1,6 +1,6 @@
 /**
- * Checks a Himorogi installation without displaying anything: every archive entry is decoded
- * and recognized, every script is parsed, and the scenario is played from start.s to its end
+ * Checks a Himorogi installation without displaying anything: every archive entry is recognized
+ * by its beginning, every script is parsed, and the scenario is played from start.s to its end
  * in a host without output, taking each choice in turn. Saves are written along the way and
  * restored in another game, as are the saves of the original found in its save folder. Scripts the
  * title and the list of endings start by themselves are played last.
@@ -17,6 +17,7 @@ import {HimorogiFiles, himorogiPathKey} from '../dist/engines/himorogi/files.js'
 import {identifyHimorogi} from '../dist/engines/himorogi/revision.js';
 import {AREAS} from '../dist/engines/himorogi/runtime/choice.js';
 import {FRAME_RATE, HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
+import {Investigation} from '../dist/engines/himorogi/runtime/investigation.js';
 import {
   decodeSave,
   encodeSave,
@@ -142,24 +143,25 @@ const QUICK_FILE = saveFileName(QUICK_SLOT);
 
 const maskPoints = new Map();
 /** A point in every region of a mask. */
-async function examinable(mask) {
-  let cached = maskPoints.get(mask);
-  if (cached) return cached;
-  const regions = await files.read(`system/search${String(mask).padStart(2, '0')}mask.msk`);
-  const points = new Map();
-  const start = 16 * 1280,
-    end = Math.min(regions.length, 701 * 1280);
-  for (let at = start; at < end; at++) {
-    const region = regions[at];
-    if (region && !points.has(region)) points.set(region, [at % 1280, Math.floor(at / 1280)]);
-  }
-  cached = [...points].sort(([a], [b]) => a - b).map(([, point]) => point);
-  maskPoints.set(mask, cached);
-  return cached;
+function examinable(mask) {
+  let points = maskPoints.get(mask);
+  if (points) return points;
+  const found = new Map();
+  mask.forEach((region, at) => {
+    const x = at % 1280,
+      y = Math.floor(at / 1280);
+    if (region && !found.has(region) && Investigation.covers({x, y})) found.set(region, [x, y]);
+  });
+  points = [...found].sort(([a], [b]) => a - b).map(([, point]) => point);
+  maskPoints.set(mask, points);
+  return points;
 }
 
 let now = 0;
-const advance = (game) => game.frame((now += 1000 / FRAME_RATE));
+const advance = (game) => {
+  game.frame((now += 1000 / FRAME_RATE));
+  game.draw();
+};
 async function click(game, point) {
   game.input.move(...point);
   game.input.press('left');
@@ -240,14 +242,12 @@ let messages = 0,
   last = -1,
   lastMode = '',
   examinations = 0,
-  choosing = false,
   due = false;
 const ended = () => game.snapshot().screen !== null;
 while (!ended() && visited.length < 500) {
   const {mode, message} = game.snapshot();
-  const newChoice = mode === 'choice' && !choosing;
+  const newChoice = mode === 'choice' && lastMode !== 'choice';
   if (newChoice) choices++;
-  choosing = mode === 'choice';
   if (message !== last) messages++;
   // Now and then, and at every choice, the game is saved and restored by another one.
   if (message !== last && messages % 20 === 0) due = true;
@@ -291,7 +291,7 @@ while (!ended() && visited.length < 500) {
     if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
   } else if (mode === 'search') {
     // Everything in the scene is examined in turn.
-    const places = await examinable(game.mask);
+    const places = examinable(game.mode.screen.mask);
     game.input.move(...places[examinations % places.length]);
     if (frames % 2) examinations++;
   } else game.input.move(0, 0);
@@ -336,4 +336,4 @@ for (const [action, script] of [
   single.dispose();
 }
 if (alone) console.log(`Played ${alone} scripts by themselves.`);
-if (failures || !ended()) process.exitCode = 1;
+if (failures || missing.size || !ended()) process.exitCode = 1;

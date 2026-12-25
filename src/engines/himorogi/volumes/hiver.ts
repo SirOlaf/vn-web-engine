@@ -221,7 +221,6 @@ export const HIVER: HimorogiRevision = {
   recordsSequence: true,
   voices: VOICES,
   revealed: {from: 8, flag: 0, picture: 'voice_base02.png'},
-  gauge: ETE.gauge,
   pictures: PICTURES,
   movies: {1: 'video/op.mpg', 2: 'video/gf.mpg', 4: 'video/op2.mpg'},
   laterOpening: {flag: 4, movie: 4},
@@ -387,11 +386,8 @@ export const HIVER: HimorogiRevision = {
     endings: {any: [1, 2, 3, 4]},
   },
   layout: {
-    pageTop: ETE.layout.pageTop,
-    menu: ETE.layout.menu,
+    ...AUTOMNE.layout,
     previewColor: 0x69adf8,
-    returnToTitle: ETE.layout.returnToTitle,
-    noticeStay: AUTOMNE.layout.noticeStay,
     title: {
       items: ETE.layout.title.items,
       logo: [
@@ -400,7 +396,6 @@ export const HIVER: HimorogiRevision = {
       ],
       logoFade: 1800,
     },
-    pressedExits: ETE.layout.pressedExits,
     characters: 'pairs',
     backlogWidth: 720,
     loadsBehindBlack: true,
@@ -423,7 +418,6 @@ export const HIVER: HimorogiRevision = {
       pressedY: 35,
     },
     music: {tracksTop: 104, exitTop: 430, controlsTop: 506},
-    endings: AUTOMNE.layout.endings,
     comments: {
       title: [220, 280, 117, 35],
       close: [340, 280, 37, 35],

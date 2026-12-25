@@ -18,7 +18,6 @@ export interface HimorogiDomTextOptions {
 /** Selectable text over the text the canvas shows. */
 export class HimorogiDomText {
   private readonly overlay: DomTextOverlay;
-  private enabled = false;
   /** What the canvas had drawn when the text was last shown. */
   private shown = '';
 
@@ -62,13 +61,12 @@ export class HimorogiDomText {
     this.overlay.relayout();
   }
   setEnabled(enabled: boolean): void {
-    this.enabled = this.options.canvas.recordsText = enabled;
+    this.options.canvas.recordsText = enabled;
     this.shown = '';
     this.overlay.setEnabled(enabled);
   }
   /** Follows the frame that was drawn. */
   update(): void {
-    if (!this.enabled) return;
     const shown = this.options.canvas.textKey;
     if (shown === this.shown) return;
     this.shown = shown;

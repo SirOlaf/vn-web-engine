@@ -102,7 +102,7 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
 
 ## Checks
 
-`npm run verify:himorogi -- "/path/to/game"` decodes every archive, parses every script and plays the
+`npm run verify:himorogi -- "/path/to/game"` recognizes every archive entry, parses every script and plays the
 scenario to its end without output. Along the way it saves, restores each save in another game and
 compares what that game saves, and does the same with the saves in the installation. An optional second
 argument selects the option to take in every choice, or one after the other for a number like `0120`. A

@@ -1,18 +1,15 @@
-import {decodeCp932} from './cp932.js';
-import {gdiVerticalCell, gdiVerticalForms} from './gdi-vertical-forms.js';
+import {decodeCp932Code} from './cp932.js';
+import {gdiVerticalCell, gdiVerticalForms, type GlyphCell} from './gdi-vertical-forms.js';
 
 /** Rasterized glyph coverage in GetGlyphOutline GGO_GRAY8 levels (0..64). */
-export interface GlyphCoverage {
-  readonly width: number;
-  readonly height: number;
-  readonly levels: Uint8Array;
+export interface GlyphCoverage extends GlyphCell {
   /** Rows above the baseline (the font's tmAscent); the whole cell when omitted. */
   readonly ascent?: number;
 }
 
 /** CSS font families for a native face name, with common Japanese fallbacks. */
 function gdiFontFamilies(nativeName: string): string {
-  const serif = /明朝|mincho/i.test(nativeName);
+  const serif = gdiVerticalForms(nativeName) === 'mincho';
   const names = serif
     ? [nativeName, 'MS Mincho', 'ＭＳ 明朝', 'Noto Serif JP', 'Hiragino Mincho ProN', 'Yu Mincho']
     : [
@@ -123,8 +120,8 @@ export class CanvasGlyphRasterizer {
     if (!glyph) {
       if (vertical) {
         const horizontal = this.rasterize(code, size, faceIndex, bold, italic);
-        const bytes = code > 0xff ? Uint8Array.of(code >>> 8, code & 0xff) : Uint8Array.of(code);
-        glyph = gdiVerticalCell(decodeCp932(bytes), horizontal, face.design);
+        const text = String.fromCharCode(decodeCp932Code(code));
+        glyph = gdiVerticalCell(text, horizontal, face.design);
       } else glyph = this.draw(face, code, size, bold, italic);
       if (this.cache.size > 8192) this.cache.clear();
       this.cache.set(key, glyph);
@@ -152,8 +149,7 @@ export class CanvasGlyphRasterizer {
     const ascent = Math.round(size * face.ascent);
     if (!width || !height) return {width, height, levels, ascent};
     const scale = Math.max(1, Math.min(SUPERSAMPLE, Math.floor(SUPERSAMPLE_LIMIT / size)));
-    const bytes = code > 0xff ? Uint8Array.of(code >>> 8, code & 0xff) : Uint8Array.of(code);
-    const text = decodeCp932(bytes);
+    const text = String.fromCharCode(decodeCp932Code(code));
     const context = this.context;
     const canvas = context.canvas;
     const w = width * scale,

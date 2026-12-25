@@ -172,6 +172,10 @@ export class Stage {
   }
 }
 
+/** Opacity of something that fades in, stays, and fades out again. */
+export const fadeAlpha = (phase: string, stage: Stage): number =>
+  phase === 'open' ? stage.alpha : phase === 'close' ? 255 - stage.alpha : 255;
+
 /**
  * The frame most screens share: a full picture fades in, the player uses it, the button that
  * leaves it lights up, and it fades out again. Leaving for the title needs no fade, because the
@@ -179,10 +183,6 @@ export class Stage {
  */
 export abstract class PageScreen implements Screen {
   abstract readonly name: string;
-  /** Opacity of the page. */
-  protected alpha = 0;
-  /** Opacity of the button that was pressed to leave. */
-  protected flashAlpha = 0;
   private phase: 'open' | 'active' | 'flash' | 'close' = 'open';
   private stage: Stage;
   private destination: 'close' | 'title' = 'close';
@@ -214,7 +214,14 @@ export abstract class PageScreen implements Screen {
   /** Is there at once, without fading in. */
   appear(): void {
     this.phase = 'active';
-    this.alpha = 255;
+  }
+  /** Opacity of the page. */
+  get alpha(): number {
+    return fadeAlpha(this.phase, this.stage);
+  }
+  /** Opacity of the button that was pressed to leave. */
+  protected get flashAlpha(): number {
+    return flash(this.stage.progress);
   }
   protected get flashing(): boolean {
     return this.phase === 'flash';
@@ -229,32 +236,15 @@ export abstract class PageScreen implements Screen {
   }
 
   update(now: number): ScreenAction | null {
-    switch (this.phase) {
-      case 'open': {
-        const done = this.stage.update(now);
-        this.alpha = this.stage.alpha;
-        if (done) this.phase = 'active';
-        return null;
-      }
-      case 'active':
-        return this.interact(now);
-      case 'flash': {
-        const done = this.stage.update(now);
-        this.flashAlpha = flash(this.stage.progress);
-        if (!done) return null;
-        if (this.destination === 'title') {
-          const duration = this.context.revision.layout.returnToTitle;
-          return {kind: 'title', opening: false, duration};
-        }
-        this.fadeAway();
-        return null;
-      }
-      case 'close': {
-        const done = this.stage.update(now);
-        this.alpha = 255 - this.stage.alpha;
-        return done ? {kind: 'close'} : null;
-      }
-    }
+    if (this.phase === 'active') return this.interact(now);
+    if (!this.stage.update(now)) return null;
+    if (this.phase === 'close') return {kind: 'close'};
+    if (this.phase === 'open') this.phase = 'active';
+    else if (this.destination === 'title') {
+      const duration = this.context.revision.layout.returnToTitle;
+      return {kind: 'title', opening: false, duration};
+    } else this.fadeAway();
+    return null;
   }
 
   draw(): void {

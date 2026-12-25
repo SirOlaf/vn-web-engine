@@ -57,7 +57,7 @@ export class ExtrasScreen extends PageScreen {
     const unlock = revision.unlocks[page];
     if (unlock === 'pictures')
       return revision.pictures.every((row, i) =>
-        row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
+        row.every((name, j) => config.pictureSeen(pictureIndex(i, j)) !== 0),
       );
     return !unlock || config.opens(unlock);
   }

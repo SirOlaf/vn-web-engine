@@ -24,19 +24,21 @@ export class Investigation {
   private region = 0;
 
   private constructor(
+    /** Tells its mask from others. */
+    readonly number: number,
     /** A region for every pixel of the frame. */
     private readonly mask: Uint8Array,
     private readonly pointer: HimorogiImage,
   ) {}
 
-  static async load(host: HimorogiHost, mask: number): Promise<Investigation> {
-    const path = `system/search${`${mask}`.padStart(2, '0')}mask.msk`;
+  static async load(host: HimorogiHost, number: number): Promise<Investigation> {
+    const path = `system/search${`${number}`.padStart(2, '0')}mask.msk`;
     const [pointer, regions] = await Promise.all([
       requirePicture(host, 'system/search_p.png'),
       host.readFile(path),
     ]);
     if (!regions) throw new Error(`The mask ${path} is missing.`);
-    return new Investigation(regions, pointer);
+    return new Investigation(number, regions, pointer);
   }
 
   /** Whether the pointer is where the scene can be examined, and has another picture. */

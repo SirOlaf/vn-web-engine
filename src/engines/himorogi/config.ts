@@ -59,7 +59,7 @@ export class HimorogiConfig {
   /** Defaults of 0x10008470. */
   private reset(): void {
     this.resetSettings();
-    for (let i = 0; i < CHARACTER_VOLUMES; i++) this.setCharacterVolume(i, 50);
+    this.resetCharacterVolumes(CHARACTER_VOLUMES);
     this.changed = false;
   }
   /** The button of the configuration screen, which keeps the display and the characters. */

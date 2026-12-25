@@ -1,7 +1,7 @@
 import {BrowserAudioTransport, type AudioVoice} from '../../../audio/transport.js';
 import {decodeVorbis} from '../../../audio/vorbis-decoder.js';
 import {workerSourceOf} from '../../../core/worker-source.js';
-import {objectFitPlacement} from '../../../graphics/object-fit.js';
+import {canvasPoint} from '../../../graphics/object-fit.js';
 import {TouchMouse, type TouchMousePoint} from '../../../input/touch-mouse.js';
 import {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
 import type {YuvFrame} from '../../../video/frame.js';
@@ -107,7 +107,7 @@ export class HimorogiBrowserPlayer {
       parent: this.panel,
       canvas: this.frame,
       move: (event) => {
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         this.game.input.move(x, y);
       },
       click: () => this.click('left'),
@@ -191,13 +191,10 @@ export class HimorogiBrowserPlayer {
       mincho: new CanvasGlyphRasterizer(document, [FACES.mincho]),
       gothic: new CanvasGlyphRasterizer(document, [FACES.gothic]),
     };
-    let pointerVisible = true;
     return {
       canvas: this.frame,
       cursor: {
         setVisible: (visible) => {
-          if (visible === pointerVisible) return;
-          pointerVisible = visible;
           this.canvas.style.cursor = visible ? '' : 'none';
         },
       },
@@ -341,15 +338,6 @@ export class HimorogiBrowserPlayer {
     }
   }
 
-  private point(event: MouseEvent): {x: number; y: number} {
-    const {canvas} = this;
-    const rect = canvas.getBoundingClientRect();
-    const fit = objectFitPlacement(canvas, rect, canvas.width, canvas.height);
-    return {
-      x: Math.floor((event.clientX - rect.left - fit.offsetX) / (fit.scaleX || 1)),
-      y: Math.floor((event.clientY - rect.top - fit.offsetY) / (fit.scaleY || 1)),
-    };
-  }
   private press(button: 'left' | 'right'): void {
     if (button === 'right' && this.skipMovie) this.skipMovie();
     else this.game.input.press(button);
@@ -363,10 +351,7 @@ export class HimorogiBrowserPlayer {
     const {input} = this.game;
     const pan = this.touch.takePan();
     if (pan) input.pan(pan.x, pan.y);
-    // Sampling repeats the last frame once the queue is empty.
-    for (let i = 0; i < 16; i++) {
-      const {x, y, buttons, pressedButtons} = this.touch.sample();
-      if (!pressedButtons && buttons === this.touchButtons && x === input.x && y === input.y) break;
+    for (const {x, y, buttons, pressedButtons} of this.touch.frames()) {
       input.move(x, y);
       if (pressedButtons & 1) this.press('left');
       if (pressedButtons & 2) this.press('right');
@@ -385,7 +370,7 @@ export class HimorogiBrowserPlayer {
     const {canvas} = this;
     const {input} = this.game;
     const touchPoint = (event: PointerEvent): TouchMousePoint => {
-      const {x, y} = this.point(event);
+      const {x, y} = canvasPoint(this.canvas, event);
       return {x, y, inside: x >= 0 && y >= 0 && x < WIDTH && y < HEIGHT};
     };
     const client = (event: PointerEvent) => ({x: event.clientX, y: event.clientY});
@@ -396,7 +381,7 @@ export class HimorogiBrowserPlayer {
           this.touch.move(event.pointerId, touchPoint(event), client(event));
           return this.drainTouch();
         }
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         input.move(x, y);
       },
       {signal},
@@ -410,7 +395,7 @@ export class HimorogiBrowserPlayer {
           event.preventDefault();
           return this.drainTouch();
         }
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         input.move(x, y);
         canvas.focus({preventScroll: true});
         if (event.button === 0) this.press('left');

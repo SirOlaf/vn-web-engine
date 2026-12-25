@@ -258,3 +258,17 @@ test('a drag pans instead of pressing while the game asks for it', () => {
   assert.equal(touch.takePan(), null);
   assert.ok(pressed().includes(1));
 });
+test('frames empties the queue, and gives the current frame when nothing happened', () => {
+  let now = 0;
+  const touch = new TouchMouse(() => now);
+  const buttons = () => [...touch.frames()].map((f) => f.buttons);
+  touch.down(1, true, at());
+  touch.up(1, at());
+  assert.deepEqual(buttons(), [0, 1, 0]);
+  assert.deepEqual(buttons(), [0]);
+  // A long press shows once it is asked for.
+  touch.down(1, true, at());
+  assert.deepEqual(buttons(), [0]);
+  now = 500;
+  assert.deepEqual(buttons(), [2, 0]);
+});

@@ -37,7 +37,8 @@ export class BrowserPicture implements HimorogiImage {
       const context = context2d(canvas, true);
       context.drawImage(this.source, 0, 0);
       const {data} = context.getImageData(0, 0, width, height);
-      this.opacities = Uint8Array.from({length: width * height}, (_, i) => data[4 * i + 3]!);
+      this.opacities = new Uint8Array(width * height);
+      for (let i = 0; i < this.opacities.length; i++) this.opacities[i] = data[4 * i + 3]!;
     }
     return (this.opacities[width * Math.floor(y) + Math.floor(x)] ?? 0) / 255;
   }
@@ -146,9 +147,7 @@ export class BrowserCanvas implements HimorogiCanvas {
   }
 
   private coversText(x: number, y: number, width: number, height: number): boolean {
-    return this.drawn.some(({picture, x: left, y: top}) => {
-      if (!(picture instanceof BrowserTextLayer)) return false;
-      const {bounds} = picture;
+    return this.drawn.filter(isText).some(({picture: {bounds}, x: left, y: top}) => {
       return (
         x < left + bounds.right &&
         y < top + bounds.bottom &&
@@ -173,10 +172,11 @@ export class BrowserCanvas implements HimorogiCanvas {
   *texts(): Generator<DrawnText> {
     const {drawn} = this;
     const {ownerDocument} = this.element;
-    for (const [i, {picture, x, y, alpha}] of drawn.entries()) {
-      if (!(picture instanceof BrowserTextLayer)) continue;
+    for (const [i, layer] of drawn.entries()) {
+      if (!isText(layer)) continue;
+      const {picture, x, y, alpha} = layer;
       const {id, family, button, glyphs} = picture;
-      const state = textState(drawn[i]!);
+      const state = textState(layer);
       const covers = drawn.slice(i + 1).filter((over) => !isText(over) && !over.shows?.has(state));
       const opacity = (px: number, py: number): number =>
         covers.reduce((visible, over) => {
@@ -218,8 +218,7 @@ export class BrowserCanvas implements HimorogiCanvas {
     context.drawImage(this.element, 0, 0, width, height);
     // A save has the picture of the whole frame, whoever shows its text.
     if (this.hidesText)
-      for (const {picture, x, y, sourceWidth, sourceHeight, alpha} of this.drawn) {
-        if (!(picture instanceof BrowserTextLayer)) continue;
+      for (const {picture, x, y, sourceWidth, sourceHeight, alpha} of this.drawn.filter(isText)) {
         const scaleX = width / this.element.width,
           scaleY = height / this.element.height;
         const area = [x * scaleX, y * scaleY, sourceWidth * scaleX, sourceHeight * scaleY] as const;
@@ -235,10 +234,13 @@ export class BrowserCanvas implements HimorogiCanvas {
   }
 }
 
+interface DrawnLayer extends Drawn {
+  readonly picture: BrowserTextLayer;
+}
+const isText = (drawn: Drawn): drawn is DrawnLayer => drawn.picture instanceof BrowserTextLayer;
 /** A text layer with what is written on it, and where. */
-const isText = ({picture}: Drawn): boolean => picture instanceof BrowserTextLayer;
-const textState = ({picture, x, y}: Drawn): string =>
-  `${picture?.id}.${(picture as BrowserTextLayer).changes}:${x},${y}`;
+const textState = ({picture, x, y}: DrawnLayer): string =>
+  `${picture.id}.${picture.changes}:${x},${y}`;
 
 const NOTHING = {left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity};
 

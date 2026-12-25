@@ -1,26 +1,21 @@
-import type {SaveFilesAdapter} from '../../player/save-files.js';
-import {
-  listHimorogiSaves,
-  readHimorogiSave,
-  writeHimorogiSave,
-  type HimorogiActiveGame,
-} from '../../player/himorogi-library.js';
+import {CONFIG_FILE, CONFIG_SIZE} from '../../../src/engines/himorogi/config.js';
+import {isSave, isSaveFileName} from '../../../src/engines/himorogi/save-data.js';
+import {flatSaveFiles, type SaveFilesAdapter} from '../../player/save-files.js';
+import type {HimorogiActiveGame} from '../../player/himorogi-library.js';
 
 /** The configuration and the saves of the Himorogi title open in the player. */
 export function himorogiSaveFiles(game: HimorogiActiveGame | null): SaveFilesAdapter {
-  return {
+  return flatSaveFiles(game && game.namespace, {
     accept: '.dat',
-    unavailable: game ? null : 'Open the game folder in the player to manage its saves.',
-    emptyLabel: 'No browser saves yet',
-    async list() {
-      return (await listHimorogiSaves(game!)).map((name) => ({id: name, label: name}));
+    key: (name) => name.toUpperCase(),
+    check(name, bytes) {
+      const file = name.toUpperCase();
+      const known =
+        file === CONFIG_FILE
+          ? bytes.length === CONFIG_SIZE
+          : isSaveFileName(file) && isSave(bytes, game!.save);
+      if (!known)
+        throw new Error('Choose config.dat or a savedata file of this game’s save folder.');
     },
-    async read(id) {
-      return {name: id, bytes: await readHimorogiSave(game!, id)};
-    },
-    async import(name, bytes) {
-      await writeHimorogiSave(game!, name, bytes);
-      return {id: name.toUpperCase(), message: `${name} imported.`};
-    },
-  };
+  });
 }

@@ -144,7 +144,7 @@ RScript text objects keep the decoded characters, colours and faces of their
 glyphs, so the RScript player needs no raster tracking. Without a custom style the
 canvas keeps drawing the native glyphs; DOM mode places transparent text over every
 visible text object (message boxes and the backlog pages they show, choices and
-screen text), one span per glyph cell, so selections line up with the native
+screen text), one text node per run of a style, so selections line up with the native
 layout, in the font of each glyph's face. Ruby is not exposed there, so dictionary
 lookups see the base text.
 

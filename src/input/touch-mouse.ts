@@ -116,6 +116,11 @@ export class TouchMouse {
     this.panned = null;
     return panned;
   }
+  /** Every frame since the last call, or the current one again when nothing happened. */
+  *frames(): Generator<TouchMouseFrame> {
+    do yield this.sample();
+    while (this.pending.length);
+  }
   sample(): TouchMouseFrame {
     this.longPress();
     const next = this.pending.shift();

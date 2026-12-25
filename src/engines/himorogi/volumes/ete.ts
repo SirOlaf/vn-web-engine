@@ -181,7 +181,6 @@ export const ETE: HimorogiRevision = {
   controlDisablesMenu: false,
   recordsEachMovie: false,
   voices: ['eri', 'suo', 'rik', 'ich', 'dal', 'chi', 'ner', 'yuz', 'rin'],
-  gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
   movies: {1: 'video/op.mpg', 2: 'video/uro_op2.mpg'},
   credits: {
@@ -301,6 +300,7 @@ export const ETE: HimorogiRevision = {
     endings: {any: ROUTES},
   },
   layout: {
+    ...PRINTEMPS.layout,
     pageTop: 48,
     menu: {
       x: 562,
@@ -323,7 +323,6 @@ export const ETE: HimorogiRevision = {
     },
     previewColor: 0xf88a92,
     returnToTitle: 1500,
-    noticeStay: 1200,
     title: {
       items: {top: 124, pitch: 92, unlockedExtras: 6},
       logo: [
@@ -334,22 +333,12 @@ export const ETE: HimorogiRevision = {
       logoFade: 1800,
     },
     pressedExits: 'instead',
-    characters: PRINTEMPS.layout.characters,
-    backlogWidth: PRINTEMPS.layout.backlogWidth,
-    loadsBehindBlack: false,
-    slotConfirm: PRINTEMPS.layout.slotConfirm,
-    extras: PRINTEMPS.layout.extras,
-    comments: PRINTEMPS.layout.comments,
     music: {tracksTop: 104, exitTop: 360, controlsTop: 436},
     endings: {perColumn: 5, inset: 0, exitTop: 250},
     comics: {
+      ...PRINTEMPS.layout.comics,
       title: [104, 160, 117, 33],
       close: [222, 160, 38, 33],
-      tops: [237, 292, 347],
-      perColumn: 3,
-      marksOpen: false,
-      turns: PRINTEMPS.layout.comics.turns,
-      turnMargin: 0,
     },
   },
 };

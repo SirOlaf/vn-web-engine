@@ -5,7 +5,6 @@ import {burikoRegistryFold} from '../src/engines/buriko/native/registry-case.js'
 import {burikoSavedGames, loadBurikoSavedGames} from './player/buriko-library.js';
 import {knownRScriptGames, type RScriptActiveGame} from './player/rscript-library.js';
 import {knownArtemisGames, type ArtemisActiveGame} from './player/artemis-library.js';
-import {HIMOROGI_GAMES} from './player/himorogi-library.js';
 import type {PlayerId} from './players/registry.js';
 import {get} from 'svelte/store';
 
@@ -262,12 +261,14 @@ export async function knownGames(player: PlayerId): Promise<KnownGame[]> {
           ),
         );
     }
-    case 'himorogi':
+    case 'himorogi': {
+      const {HIMOROGI_GAMES} = await import('./player/himorogi-library.js');
       return HIMOROGI_GAMES.filter((game) => holds(game.namespace)).map((game) =>
         flatGame(game.namespace.join('/'), game.title, game.namespace, 'C:\\SAVE', (name) =>
           name.toUpperCase(),
         ),
       );
+    }
     case 'chaos-head-noah': {
       const namespace = ['chaos-head-noah-gog', 'default'];
       if (!holds(namespace)) return [];

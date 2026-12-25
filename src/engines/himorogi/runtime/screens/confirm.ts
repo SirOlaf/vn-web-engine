@@ -1,5 +1,5 @@
 import type {HimorogiImage} from '../host.js';
-import {blit, chooseButton, Stage, type Rect, type ScreenContext} from './screen.js';
+import {blit, chooseButton, fadeAlpha, Stage, type Rect, type ScreenContext} from './screen.js';
 
 /** Yes and no, in the same places below every question. */
 export const ANSWERS: readonly Rect[] = [
@@ -41,7 +41,6 @@ export class ConfirmDialog {
   private phase: 'open' | 'active' | 'close' = 'open';
   private stage: Stage;
   private hovered = -1;
-  private alpha = 0;
 
   constructor(private readonly context: ScreenContext) {
     this.stage = new Stage(context, 500);
@@ -55,16 +54,11 @@ export class ConfirmDialog {
   /** Reports a yes when it is given, and the end of the fade that follows either answer. */
   update(now: number): 'yes' | 'closed' | null {
     const {context} = this;
-    if (this.phase === 'open') {
-      const done = this.stage.update(now);
-      this.alpha = this.stage.alpha;
-      if (done) this.phase = 'active';
+    if (this.phase !== 'active') {
+      if (!this.stage.update(now)) return null;
+      if (this.phase === 'close') return 'closed';
+      this.phase = 'active';
       return null;
-    }
-    if (this.phase === 'close') {
-      const done = this.stage.update(now);
-      this.alpha = 255 - this.stage.alpha;
-      return done ? 'closed' : null;
     }
     const {hovered, chosen} = chooseButton(context, ANSWERS, NO);
     this.hovered = hovered;
@@ -76,7 +70,8 @@ export class ConfirmDialog {
 
   /** Draws the question at `questionY` of `s_l_panel.png`. */
   draw(panel: HimorogiImage, questionY: number): void {
-    const {context, alpha} = this;
+    const {context} = this;
+    const alpha = fadeAlpha(this.phase, this.stage);
     drawQuestion(context, panel, [301, 421], questionY, alpha);
     if (this.phase === 'open' || this.hovered < 0) return;
     const {activeX, closeX} = context.revision.layout.slotConfirm;

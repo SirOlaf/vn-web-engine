@@ -1,5 +1,5 @@
-import type {HimorogiHost, HimorogiImage} from './host.js';
-import type {HimorogiInput} from './input.js';
+import type {HimorogiImage} from './host.js';
+import {blit, blitWhole, hoveredArea, type Rect, type ScreenContext} from './screens/screen.js';
 import {layoutLine, optionStart} from './text-layout.js';
 import {radians} from './tween.js';
 
@@ -37,27 +37,28 @@ export class ChoiceScreen {
   private petals: Petal[] = [];
   private petalsMoved = 0;
   private readonly texts;
+  private readonly areas: readonly Rect[];
 
   constructor(
-    private readonly host: HimorogiHost,
+    private readonly context: ScreenContext,
     private readonly pictures: ChoicePictures,
-    readonly choice: number,
     options: readonly {readonly text: Uint8Array}[],
     private readonly taken: readonly boolean[],
-    private readonly playSystem: (name: string) => void,
     /** The options are shown. A save shows them at once (0x10029A70), a script a frame later. */
     public ready: boolean,
   ) {
+    this.areas = AREAS.slice(0, options.length);
     this.texts = options.map(({text}, i) => {
-      const layer = host.createTextLayer(908, 26, {button: true});
+      const layer = context.host.createTextLayer(908, 26, {button: true});
       for (const glyph of layoutLine(text, optionStart(text, 454), 0))
         layer.add(glyph, taken[i] ? TAKEN : 0);
       return layer;
     });
   }
 
-  /** Returns the option once its selection has been shown, which `hurry` cuts short. */
-  update(input: HimorogiInput, now: number, hurry: boolean): number | null {
+  /** Returns the option once its selection has been shown, which the player can cut short. */
+  update(now: number): number | null {
+    const {host, input, config, play} = this.context;
     if (!this.ready) {
       this.ready = true;
       return null;
@@ -67,22 +68,22 @@ export class ChoiceScreen {
         this.selected.started = now;
         this.selected.blinks++;
       }
-      return this.selected.blinks > 8 || input.control || hurry ? this.hovered : null;
+      return this.selected.blinks > 8 || input.control || config.skipEffects ? this.hovered : null;
     }
     const before = this.hovered;
-    this.hovered = AREAS.findIndex((area, i) => i < this.texts.length && input.inside(area));
+    this.hovered = hoveredArea(input, this.areas);
     if (this.hovered !== before) {
       this.petals = Array.from({length: PETALS}, () => {
-        const size = Math.floor(this.host.random() * 32);
+        const size = Math.floor(host.random() * 32);
         return {...this.petal(), size, angle: Math.trunc((90 * size) / 32)};
       });
       this.petalsMoved = now;
-      if (this.hovered >= 0) this.playSystem('sys_102');
+      if (this.hovered >= 0) play('sys_102');
     }
     if (input.left) {
       input.clear();
       if (this.hovered >= 0) {
-        this.playSystem('sys_title');
+        play('sys_title');
         this.selected = {started: now, blinks: 0};
         return null;
       }
@@ -98,7 +99,7 @@ export class ChoiceScreen {
   }
 
   private petal(): Petal {
-    const {host} = this;
+    const {host} = this.context;
     const kind = Math.floor(host.random() * 8);
     const inset = [21, 20, 19, 18, 11, 10, 8, 6][kind]!;
     const span = [846, 848, 850, 852, 856, 858, 870, 872][kind]!;
@@ -115,19 +116,19 @@ export class ChoiceScreen {
 
   draw(): void {
     if (!this.ready) return;
-    const {canvas} = this.host;
+    const {context} = this;
     const {select, flower} = this.pictures;
-    this.texts.forEach((_, i) => {
-      const [x, y] = AREAS[i]!;
-      canvas.draw(select, x, y, WIDTH, HEIGHT, 0, 0, WIDTH, HEIGHT);
+    this.areas.forEach(([x, y], i) => {
+      blit(context, select, [x, y], WIDTH, HEIGHT, 0, 0);
       if (this.taken[i] && i !== this.hovered)
-        canvas.draw(select, x - 12, y - 7, 72, 64, 20, 150, 72, 64);
+        blit(context, select, [x - 12, y - 7], 72, 64, 20, 150);
     });
-    if (this.hovered >= 0) {
-      const [x, y] = AREAS[this.hovered]!;
+    const area = this.areas[this.hovered];
+    if (area) {
+      const [x, y] = area;
       for (const petal of this.petals) {
         const half = Math.trunc(petal.size / 2);
-        canvas.draw(
+        context.host.canvas.draw(
           flower,
           petal.x + x - half + 16,
           petal.y + y - half + 16,
@@ -140,12 +141,9 @@ export class ChoiceScreen {
           Math.trunc(Math.sin(radians(petal.angle)) * 255),
         );
       }
-      canvas.draw(select, x, y, WIDTH, HEIGHT, 0, HEIGHT, WIDTH, HEIGHT);
-      if (this.taken[this.hovered]) canvas.draw(select, x - 12, y - 7, 72, 64, 92, 150, 72, 64);
+      blit(context, select, [x, y], WIDTH, HEIGHT, 0, HEIGHT);
+      if (this.taken[this.hovered]) blit(context, select, [x - 12, y - 7], 72, 64, 92, 150);
     }
-    this.texts.forEach((layer, i) => {
-      const [x, y] = AREAS[i]!;
-      canvas.draw(layer, x, y + 23, 908, 26, 0, 0, 908, 26);
-    });
+    this.areas.forEach(([x, y], i) => blitWhole(context, this.texts[i]!, x, y + 23));
   }
 }

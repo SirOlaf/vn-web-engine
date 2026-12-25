@@ -292,8 +292,6 @@ export interface HimorogiRevision {
    * the page with the volumes.
    */
   readonly revealed?: {readonly from: number; readonly flag: number; readonly picture: string};
-  /** Upper bounds of variable 100 for each picture of the lily gauge (0x1006DFA0). */
-  readonly gauge: readonly number[];
   /** Movies by the operand of opcode B2 plus one (0x1000F510). */
   readonly movies: Readonly<Record<number, string>>;
   /** Another movie that takes the place of the opening once a flag is cleared. */

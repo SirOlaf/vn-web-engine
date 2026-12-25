@@ -114,7 +114,6 @@ export const PRINTEMPS: HimorogiRevision = {
   controlDisablesMenu: false,
   recordsEachMovie: false,
   voices: ['suo', 'may', 'rik', 'ich', 'rin', 'ner', 'yuz', 'dal', 'eri'],
-  gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
   movies: {1: 'video/op.mpg', 2: 'video/uro_op2.mpg'},
   credits: {

@@ -1,5 +1,5 @@
 import {BrowserAudioContextHost} from '../../../audio/browser-audio-context-host.js';
-import {objectFitPlacement} from '../../../graphics/object-fit.js';
+import {canvasPoint} from '../../../graphics/object-fit.js';
 import {
   TouchMouse,
   type TouchMouseFrame,
@@ -166,7 +166,7 @@ export class RScriptBrowserPlayer {
 
   /**
    * `dom` adds selectable text over the game text for copying and dictionary extensions;
-   * the canvas keeps drawing the native glyphs either way.
+   * the canvas keeps drawing the native glyphs unless the reader has a style.
    */
   setTextMode(mode: 'native' | 'dom'): void {
     this.textMode = mode;
@@ -180,18 +180,6 @@ export class RScriptBrowserPlayer {
     void this.audioHost.resume().catch(() => {});
     this.canvas.focus({preventScroll: true});
     void this.game.start().catch((error: unknown) => this.options.exit(error));
-  }
-
-  private point(event: MouseEvent): {x: number; y: number} {
-    const {canvas} = this;
-    const rect = canvas.getBoundingClientRect();
-    const fit = objectFitPlacement(canvas, rect, canvas.width, canvas.height);
-    const scaleX = fit.scaleX || 1,
-      scaleY = fit.scaleY || 1;
-    return {
-      x: Math.floor((event.clientX - rect.left - fit.offsetX) / scaleX),
-      y: Math.floor((event.clientY - rect.top - fit.offsetY) / scaleY),
-    };
   }
 
   /** Left button down on the canvas. */
@@ -216,21 +204,7 @@ export class RScriptBrowserPlayer {
   /** Delivers the gesture frames the touch contacts produced as mouse input. */
   private drainTouch(): void {
     this.lastTouch = performance.now();
-    let previous: TouchMouseFrame | null = null;
-    // Sampling repeats the last frame once the queue is empty.
-    for (let i = 0; i < 16; i++) {
-      const frame = this.touch.sample();
-      if (
-        previous &&
-        !frame.pressedButtons &&
-        frame.buttons === previous.buttons &&
-        frame.x === previous.x &&
-        frame.y === previous.y
-      )
-        break;
-      previous = frame;
-      this.touchFrame(frame);
-    }
+    for (const frame of this.touch.frames()) this.touchFrame(frame);
     if (this.touch.active && !this.touchTimer)
       this.touchTimer = setTimeout(() => {
         this.touchTimer = null;
@@ -251,7 +225,7 @@ export class RScriptBrowserPlayer {
     const signal = this.abort.signal;
     const canvas = this.canvas;
     const touchPoint = (event: PointerEvent): TouchMousePoint => {
-      const {x, y} = this.point(event);
+      const {x, y} = canvasPoint(this.canvas, event);
       return {x, y, inside: x >= 0 && y >= 0 && x < canvas.width && y < canvas.height};
     };
     const client = (event: PointerEvent) => ({x: event.clientX, y: event.clientY});
@@ -262,7 +236,7 @@ export class RScriptBrowserPlayer {
           this.touch.move(event.pointerId, touchPoint(event), client(event));
           return this.drainTouch();
         }
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         this.game.pointerMove(x, y);
       },
       {signal},
@@ -287,7 +261,7 @@ export class RScriptBrowserPlayer {
           return this.drainTouch();
         }
         if (event.button !== 0) return;
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         this.press(x, y);
       },
       {signal},
@@ -300,7 +274,7 @@ export class RScriptBrowserPlayer {
           return this.drainTouch();
         }
         if (event.button !== 0) return;
-        const {x, y} = this.point(event);
+        const {x, y} = canvasPoint(this.canvas, event);
         this.release(x, y);
       },
       {signal},

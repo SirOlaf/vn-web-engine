@@ -206,7 +206,7 @@ export class ConfigurationScreen extends PageScreen {
     const {parts} = this.pictures;
     const {config} = context;
     if (!voicePage || voicePage.fading) {
-      const contents = Math.min(alpha, 255 - (voicePage?.opacity ?? 0));
+      const contents = Math.min(alpha, 255 - (voicePage?.alpha ?? 0));
       for (const {key, boxes} of SWITCHES)
         blit(context, parts, boxes[this.isOn(key) ? 1 : 0], 20, 20, 0, 40, contents);
       LEVELS.forEach(({key, area}, i) =>
@@ -262,10 +262,6 @@ class VoicePage extends PageScreen {
     super(context, pictures.voices, 1000, 1000);
     this.characters = characters(context);
   }
-  get opacity(): number {
-    return this.alpha;
-  }
-
   private volume({index}: Character): number {
     return this.context.config.voiceVolume(index);
   }

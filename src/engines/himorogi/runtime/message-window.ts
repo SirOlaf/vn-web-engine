@@ -9,6 +9,7 @@ import {
   type HimorogiTextLayer,
 } from './host.js';
 import type {HimorogiInput} from './input.js';
+import {blit, blitWhole} from './screens/screen.js';
 import {layoutLine, LINE_PITCH, MessageLayout, RUBY_SIZE, type PlacedGlyph} from './text-layout.js';
 
 /** A window style that shows nothing but its buttons, without the one that hides it. */
@@ -20,6 +21,9 @@ const WAIT_FRAMES = 29,
 const VERTICAL_START = 1200;
 /** Room beside the normal window's text for ruby that is wider than the first word of a line. */
 const RUBY_MARGIN = RUBY_SIZE;
+
+/** Upper bounds of the affection for each picture of the lily gauge (0x1006DFA0). */
+const GAUGE_LIMITS = [32, 64, 96, 112, 143, 159, 191, 223, 255];
 
 interface Pictures extends ChoicePictures {
   frame: HimorogiImage;
@@ -52,7 +56,7 @@ export class MessageWindow {
   private end = {x: 0, y: 0};
 
   constructor(
-    private readonly host: HimorogiHost,
+    readonly host: HimorogiHost,
     private readonly config: HimorogiConfig,
     private readonly revision: HimorogiRevision,
   ) {
@@ -106,7 +110,7 @@ export class MessageWindow {
     this.clearPage();
   }
 
-  /** Hides the window and forgets its text. */
+  /** Hides the window and ends its fade and animation; `select` clears its text. */
   reset(): void {
     this.shown = false;
     this.buttonsDrawn = false;
@@ -233,30 +237,28 @@ export class MessageWindow {
       this.drawModes(state);
       return;
     }
-    const {canvas} = this.host;
     const {frame, menu} = this.pictures;
     const {opacity} = this;
     const {x, width} = this.menu;
     if (this.style === BUTTONS_ONLY) {
       const rest = width - HIDE_WIDTH;
-      canvas.draw(menu, x + HIDE_WIDTH, 701, rest, 20, HIDE_WIDTH, 0, rest, 20);
+      blit(this, menu, [x + HIDE_WIDTH, 701], rest, 20, HIDE_WIDTH, 0);
     } else if (this.style) {
       if (this.background)
-        canvas.draw(this.background, 0, 0, 1280, 720, 0, 0, 1280, 720, this.fade ?? opacity);
-      canvas.draw(menu, x, 701, width, 20, 0, 0, width, 20, this.fade ?? 255);
+        blit(this, this.background, [0, 0], 1280, 720, 0, 0, this.fade ?? opacity);
+      blit(this, menu, [x, 701], width, 20, 0, 0, this.fade ?? 255);
       if (this.fade !== null) return;
-      canvas.draw(this.text, 0, 0, 1280, 720, 0, 0, 1280, 720);
-      canvas.draw(this.ruby, 0, 0, 1280, 720, 0, 0, 1280, 720);
+      blitWhole(this, this.text, 0, 0);
+      blitWhole(this, this.ruby, 0, 0);
     } else {
-      if (this.background)
-        canvas.draw(this.background, 63, 541, 1149, 156, 0, 0, 1149, 156, opacity);
-      canvas.draw(frame, 0, 420, 1280, 300, 0, 0, 1280, 300);
-      canvas.draw(menu, x, 701, width, 20, 0, 0, width, 20);
+      if (this.background) blit(this, this.background, [63, 541], 1149, 156, 0, 0, opacity);
+      blit(this, frame, [0, 420], 1280, 300, 0, 0);
+      blit(this, menu, [x, 701], width, 20, 0, 0);
       this.drawGauge(state.affection, state.now);
-      canvas.draw(this.speaker, 250, 566, 640, 200, 0, 0, 640, 200);
-      canvas.draw(this.text, 340, 572, 640, 200, 0, 0, 640, 200);
-      canvas.draw(this.ruby, 340 - RUBY_MARGIN, 572 - RUBY_SIZE, 1280, 720, 0, 0, 1280, 720);
-      if (state.face) canvas.draw(state.face, 65, 543, 178, 152, 0, 0, 178, 152);
+      blitWhole(this, this.speaker, 250, 566);
+      blitWhole(this, this.text, 340, 572);
+      blitWhole(this, this.ruby, 340 - RUBY_MARGIN, 572 - RUBY_SIZE);
+      if (state.face) blit(this, state.face, [65, 543], 178, 152, 0, 0);
     }
     this.drawModes(state);
   }
@@ -268,8 +270,7 @@ export class MessageWindow {
 
   private drawGauge(affection: number, now: number): void {
     const {gauge, notices} = this.pictures!;
-    const {canvas} = this.host;
-    const index = this.revision.gauge.findIndex((limit) => affection <= limit);
+    const index = GAUGE_LIMITS.findIndex((limit) => affection <= limit);
     if (index >= 0) this.gaugeIndex = index;
     const animation = this.gaugeAnimation;
     if (animation) {
@@ -282,36 +283,17 @@ export class MessageWindow {
             ? 255
             : 255 - (255 * (elapsed - 800)) / 300;
       if (alpha <= 0 && elapsed > 0) this.gaugeAnimation = null;
-      else if (animation.kind === 1 || animation.kind === 2)
-        canvas.draw(
-          notices,
-          1134,
-          425,
-          120,
-          116,
-          animation.kind === 1 ? 120 : 0,
-          50,
-          120,
-          116,
-          Math.trunc(alpha),
-        );
+      else if (animation.kind === 1 || animation.kind === 2) {
+        const sourceX = animation.kind === 1 ? 120 : 0;
+        blit(this, notices, [1134, 425], 120, 116, sourceX, 50, Math.trunc(alpha));
+      }
     }
-    canvas.draw(gauge, 1156, 434, 84, 104, 0, 104 * this.gaugeIndex, 84, 104);
+    blit(this, gauge, [1156, 434], 84, 104, 0, 104 * this.gaugeIndex);
   }
 
   private drawButton({area, picture}: WindowButton, sourceY = 20): void {
     const [x, width, height] = picture;
-    this.host.canvas.draw(
-      this.pictures!.menu,
-      area[0],
-      area[1],
-      width,
-      height,
-      x,
-      sourceY,
-      width,
-      height,
-    );
+    blit(this, this.pictures!.menu, area, width, height, x, sourceY);
   }
   /** Lights up the button under the pointer when the window or its buttons are drawn. */
   drawHover(): void {
@@ -321,6 +303,6 @@ export class MessageWindow {
     if (!this.pictures) return;
     const frame = Math.floor(now / WAIT_FRAME_MS) % WAIT_FRAMES;
     const [x, y] = this.style === 1 ? [this.end.x - 3, this.end.y + 21] : [1060, 660];
-    this.host.canvas.draw(this.pictures.wait, x, y, 32, 32, 32 * frame, 0, 32, 32);
+    blit(this, this.pictures.wait, [x, y], 32, 32, 32 * frame, 0);
   }
 }
