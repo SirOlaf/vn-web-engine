@@ -79,7 +79,7 @@ async function decodeSlot({host, revision}: ScreenContext, slot: number): Promis
   const bytes = await host.readSave(saveFileName(slot));
   const save = bytes && decodeSave(bytes, revision.save);
   if (!save) return null;
-  const preview = host.createTextLayer(330, 22, 'gothic');
+  const preview = host.createTextLayer(330, 22, {face: 'gothic', button: true});
   // Line breaks and ruby are left out.
   let x = 0;
   for (const glyph of new MessageLayout(save.state.message).rest()) {

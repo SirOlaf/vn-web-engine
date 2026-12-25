@@ -20,7 +20,8 @@ opcodes, modes, layouts and the differences between volumes.
   host, whose answers stop once the game has ended.
 - `runtime/screens/`: the screens above the scenario. `screen.ts` defines what a screen may do and the
   fades they share. `game.ts` keeps them in a stack, updates the top one and draws them all.
-- `browser/`: a 1280x720 2D canvas, Web Audio, movies and input.
+- `browser/`: a 1280x720 2D canvas, Web Audio, movies and input, and the
+  [selectable text](../../../docs/dom-text.md#himorogi) over the canvas.
 
 The archive and script readers are in `src/formats/himorogi/`.
 

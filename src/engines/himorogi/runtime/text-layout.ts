@@ -9,6 +9,8 @@ export interface PlacedGlyph {
   readonly y: number;
   readonly size: number;
   readonly vertical: boolean;
+  /** It begins a message, or follows a line break of the script. */
+  readonly starts?: true;
 }
 
 /** Columns or rows of a message (0x10023CE0, 0x100248E0). */
@@ -31,6 +33,8 @@ export class MessageLayout {
   private marks = 0;
   private rubyX = 0;
   private rubyY = 0;
+  /** The next character starts a message or a line of its own. */
+  private starts = true;
   private readonly vertical: boolean;
   /** Where every column of vertical text starts. */
   private readonly top: number;
@@ -73,6 +77,7 @@ export class MessageLayout {
       if (this.code() === LINE_BREAK) {
         this.index += 2;
         this.newLine();
+        this.starts = true;
         return placed;
       }
     } else {
@@ -105,7 +110,8 @@ export class MessageLayout {
   private place(placed: PlacedGlyph[]): void {
     const {x, y, size, vertical} = this;
     if (this.done) return;
-    placed.push({code: this.code(), x, y, size, vertical});
+    placed.push({code: this.code(), x, y, size, vertical, ...(this.starts && {starts: true})});
+    this.starts = false;
     if (vertical) this.y += size;
     else this.x += size;
     this.index += 2;

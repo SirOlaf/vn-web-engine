@@ -25,10 +25,16 @@ const status = element('status'),
   surface = element('himorogi-surface'),
   play = element<HTMLButtonElement>('play');
 const {collapseOptions: collapse} = mountGameViewer('himorogi');
+const textMode = element<HTMLSelectElement>('text-mode');
+const selectedTextMode = (): 'native' | 'dom' => (textMode.value === 'dom' ? 'dom' : 'native');
+textMode.onchange = () => player?.setTextMode(selectedTextMode());
 let fullscreenControls: ReturnType<typeof mountFullscreenControls> | undefined;
 const displayHost = new BrowserPageFullscreenHost(
   element('display'),
-  () => fullscreenControls?.refresh(),
+  () => {
+    fullscreenControls?.refresh();
+    player?.relayout();
+  },
   report,
 );
 fullscreenControls = mountFullscreenControls(displayHost);
@@ -189,6 +195,7 @@ function run({files, revision, saves}: Installation): void {
   element('welcome').hidden = true;
   player.panel.append(notices.element);
   surface.replaceChildren(player.panel);
+  player.setTextMode(selectedTextMode());
   sidebar.hidden = false;
   collapse(true);
   status.textContent = `${revision.title} is running.`;

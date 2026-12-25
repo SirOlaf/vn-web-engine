@@ -49,7 +49,7 @@ export class ChoiceScreen {
     public ready: boolean,
   ) {
     this.texts = options.map(({text}, i) => {
-      const layer = host.createTextLayer(908, 26);
+      const layer = host.createTextLayer(908, 26, {button: true});
       for (const glyph of layoutLine(text, optionStart(text, 454), 0))
         layer.add(glyph, taken[i] ? TAKEN : 0);
       return layer;

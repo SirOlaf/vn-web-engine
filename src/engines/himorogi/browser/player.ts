@@ -13,6 +13,7 @@ import type {HimorogiRevision} from '../revision.js';
 import {FRAME_RATE, HimorogiGame} from '../runtime/game.js';
 import type {HimorogiDisplay, HimorogiHost, HimorogiSound} from '../runtime/host.js';
 import {BrowserCanvas, BrowserPicture, BrowserTextLayer} from './canvas.js';
+import {HimorogiDomText} from './dom-text.js';
 
 const WIDTH = 1280,
   HEIGHT = 720;
@@ -58,6 +59,7 @@ export class HimorogiBrowserPlayer {
   private readonly config: HimorogiConfig;
   private readonly context = new AudioContext();
   private readonly frame: BrowserCanvas;
+  private readonly domText: HimorogiDomText;
   private readonly audio: BrowserAudioTransport;
   private readonly soundPaths: string[] = [];
   private readonly pictures = new Map<string, Promise<BrowserPicture | null>>();
@@ -67,6 +69,11 @@ export class HimorogiBrowserPlayer {
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
   private movieRenderer: YuvRenderer | null = null;
   private skipMovie: (() => void) | null = null;
+  /**
+   * The last press was the right button on the canvas, which acted at once. Windows asks for a menu when
+   * the button goes up, and then text can be there that the press brought back.
+   */
+  private rightOnCanvas = false;
   /** A movie covers the game. */
   private movieShown = false;
   private animation = 0;
@@ -81,6 +88,9 @@ export class HimorogiBrowserPlayer {
     this.panel = document.createElement('section');
     this.panel.className = 'live-player';
     this.panel.style.position = 'relative';
+    // Focusable, so keys keep reaching the game after a click selects text.
+    this.panel.tabIndex = -1;
+    this.panel.style.outline = 'none';
     this.canvas = document.createElement('canvas');
     this.canvas.width = WIDTH;
     this.canvas.height = HEIGHT;
@@ -92,6 +102,21 @@ export class HimorogiBrowserPlayer {
     this.movieCanvas.setAttribute('aria-label', 'Movie');
     this.movieCanvas.style.cssText = 'display:none;pointer-events:none';
     this.panel.append(this.canvas, this.movieCanvas);
+    this.domText = new HimorogiDomText({
+      document,
+      parent: this.panel,
+      canvas: this.frame,
+      move: (event) => {
+        const {x, y} = this.point(event);
+        this.game.input.move(x, y);
+      },
+      click: () => this.click('left'),
+      release: () => this.game.input.release(),
+      wheel: (up) => this.game.input.scroll(up ? 1 : -1),
+      cancel: () => {
+        if (!this.rightOnCanvas) this.click('right');
+      },
+    });
     this.audio = new BrowserAudioTransport(async (_, id) => {
       const path = this.soundPaths[id]!;
       const bytes = await options.files.read(path);
@@ -102,6 +127,15 @@ export class HimorogiBrowserPlayer {
     this.config = new HimorogiConfig(null, options.revision);
     this.game = new HimorogiGame(this.host(), options.revision, this.config);
     this.bindInput();
+  }
+
+  /** Re-reads the canvas placement; box resizes are observed, `object-fit` changes are not. */
+  relayout(): void {
+    this.domText.relayout();
+  }
+  /** `dom` adds selectable text over the text of the game. */
+  setTextMode(mode: 'native' | 'dom'): void {
+    this.domText.setEnabled(mode === 'dom');
   }
 
   start(): void {
@@ -138,7 +172,10 @@ export class HimorogiBrowserPlayer {
         this.game.frame(this.time);
         advanced = true;
       }
-      if (advanced && !this.movieShown && !this.abort.signal.aborted) this.game.draw();
+      if (advanced && !this.movieShown && !this.abort.signal.aborted) {
+        this.game.draw();
+        this.domText.update();
+      }
     } catch (error) {
       this.stop(error);
     }
@@ -170,8 +207,8 @@ export class HimorogiBrowserPlayer {
       prefetchImage: (path) => void this.picture(path).catch(() => undefined),
       readScript: (name) => files.read(`script/${name}`),
       readFile: (path) => files.read(path),
-      createTextLayer: (width, height, face = 'mincho') =>
-        new BrowserTextLayer(document, rasterizers[face], width, height),
+      createTextLayer: (width, height, {face = 'mincho', button} = {}) =>
+        new BrowserTextLayer(document, rasterizers[face], width, height, button),
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),
       playMovie: (path, skippable) => this.playMovie(path, skippable),
       saveConfig: (bytes) =>
@@ -271,8 +308,12 @@ export class HimorogiBrowserPlayer {
               if (this.movieCanvas.height !== info.height) this.movieCanvas.height = info.height;
               this.movieRenderer ??= new YuvRenderer(this.movieCanvas);
               this.movieRenderer.draw(snapshot.frame);
-              this.movieCanvas.style.display = '';
-              this.movieShown = true;
+              if (!this.movieShown) {
+                this.movieShown = true;
+                this.movieCanvas.style.display = '';
+                this.frame.forgetText();
+                this.domText.update();
+              }
             }
             if (snapshot.status === 6) resolve();
           } catch (error) {
@@ -312,6 +353,10 @@ export class HimorogiBrowserPlayer {
   private press(button: 'left' | 'right'): void {
     if (button === 'right' && this.skipMovie) this.skipMovie();
     else this.game.input.press(button);
+  }
+  private click(button: 'left' | 'right'): void {
+    this.press(button);
+    this.game.input.release();
   }
 
   private drainTouch(): void {
@@ -402,12 +447,22 @@ export class HimorogiBrowserPlayer {
       },
       {signal, passive: false},
     );
-    canvas.addEventListener(
+    this.panel.addEventListener(
+      'pointerdown',
+      ({button, target}) => {
+        this.rightOnCanvas = button === 2 && target === canvas;
+        if (target === canvas) this.domText.deselect();
+      },
+      {signal, capture: true},
+    );
+    // Keys reach the game from the canvas or its text.
+    this.panel.addEventListener(
       'keydown',
       (event) => {
         if (event.key === 'Control') {
           if (this.skipMovie) this.skipMovie();
-          else input.holdControl();
+          // Control copies a selection.
+          else if (!this.domText.selected) input.holdControl();
         } else if (event.key === 'Enter') {
           event.preventDefault();
           if (!event.repeat) this.press('left');
@@ -418,7 +473,7 @@ export class HimorogiBrowserPlayer {
       },
       {signal},
     );
-    canvas.addEventListener(
+    this.panel.addEventListener(
       'keyup',
       (event) => {
         if (event.key === 'Control') input.releaseControl();
@@ -426,7 +481,7 @@ export class HimorogiBrowserPlayer {
       },
       {signal},
     );
-    canvas.addEventListener('blur', () => input.releaseControl(), {signal});
+    this.panel.addEventListener('focusout', () => input.releaseControl(), {signal});
     // A hidden page may be discarded without another event.
     this.options.document.addEventListener(
       'visibilitychange',
@@ -445,6 +500,7 @@ export class HimorogiBrowserPlayer {
     this.touch.clear();
     this.skipMovie?.();
     this.game.dispose();
+    this.domText.dispose();
     for (const picture of this.pictures.values()) void picture.then(closePicture, () => {});
     this.pictures.clear();
     this.movieRenderer?.dispose();

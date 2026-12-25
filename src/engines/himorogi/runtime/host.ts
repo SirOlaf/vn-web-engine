@@ -10,6 +10,13 @@ export interface HimorogiImage {
   readonly height: number;
 }
 
+export interface TextLayerOptions {
+  /** ＭＳ 明朝 without it. */
+  readonly face?: TextFace;
+  /** The text lies on something the player clicks. */
+  readonly button?: boolean;
+}
+
 /** A transparent layer that text is written on. */
 export interface HimorogiTextLayer extends HimorogiImage {
   clear(): void;
@@ -71,7 +78,7 @@ export interface HimorogiHost {
   readScript(name: string): Promise<Uint8Array | null>;
   /** Reads another file as it is, or resolves to null when the installation does not have it. */
   readFile(path: string): Promise<Uint8Array | null>;
-  createTextLayer(width: number, height: number, face?: TextFace): HimorogiTextLayer;
+  createTextLayer(width: number, height: number, options?: TextLayerOptions): HimorogiTextLayer;
   playSound(path: string, loop: boolean, volume: number): HimorogiSound;
   /**
    * Plays a movie to its end; `skippable` once it has been seen. Leaves its last picture on

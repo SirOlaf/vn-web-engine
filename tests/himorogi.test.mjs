@@ -11,6 +11,7 @@ import {
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
 } from '../dist/engines/himorogi/save-data.js';
+import {textSlots} from '../dist/engines/himorogi/browser/text-slots.js';
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
 import {AUTOMNE} from '../dist/engines/himorogi/volumes/automne.js';
 import {ETE} from '../dist/engines/himorogi/volumes/ete.js';
@@ -204,6 +205,79 @@ test('ruby is centred over its base text and does not advance the line', () => {
       ['だ', 52],
     ],
   );
+});
+
+test('selectable text keeps paragraphs together and ruby apart', () => {
+  const shown = (glyphs, more = {}) => [
+    ...textSlots([
+      {
+        ...{id: 7, family: 'serif', button: false, x: 340, y: 572, opacity: () => 1, ...more},
+        glyphs: glyphs.map((glyph) => ({...glyph, color: 0x123456})),
+      },
+    ]),
+  ];
+  const textOf = ({slot}) => slot.glyphs.map(({text}) => text).join('');
+  const rest = (text, ...page) => new MessageLayout(encodeCp932(text), '', ...page).rest();
+
+  // A full line goes on in the next one, but the line after a break of the script does not.
+  const [wrapped, broken, ...others] = shown(rest(`${'あ'.repeat(22)}いう＄え　お`));
+  assert.equal(others.length, 0);
+  assert.equal(textOf(wrapped), `${'あ'.repeat(22)}いう`);
+  assert.equal(textOf(broken), 'え　お');
+  assert.deepEqual(
+    wrapped.slot.glyphs.slice(20, 24).map(({x, y, line}) => [x, y, line]),
+    [
+      [860, 572, 0],
+      [886, 572, 0],
+      [340, 614, 1],
+      [366, 614, 1],
+    ],
+  );
+  assert.equal(wrapped.slot.glyphs[0].color, 0x123456);
+  // That also holds for a line that was full before the break.
+  assert.deepEqual(shown(rest(`${'あ'.repeat(22)}＄い`)).map(textOf), ['あ'.repeat(22), 'い']);
+
+  // Lines that only keep a distance have nothing to select.
+  assert.equal(shown(rest('　')).length, 0);
+
+  // Ruby cannot be selected, wherever it was written, and leaves the text around it whole.
+  const layers = rest('この<漢字<かんじ>だ');
+  const body = shown(layers.filter(({size}) => size === 26)),
+    ruby = shown(layers.filter(({size}) => size === 12));
+  assert.deepEqual(body.map(textOf), ['この漢字だ']);
+  assert.deepEqual(ruby.map(textOf), ['かんじ']);
+  assert.deepEqual([body[0].slot.interactive, ruby[0].slot.interactive], [true, false]);
+
+  // Columns of a page: two messages, the first of which fills more than one column.
+  const page = {x: 1200, top: 48};
+  const first = new MessageLayout(encodeCp932('あ'.repeat(24)), '', page);
+  const glyphs = first.rest();
+  glyphs.push(...rest('いい', {x: first.x - 42, top: 48}));
+  const columns = shown(glyphs, {x: 0, y: 0});
+  assert.deepEqual(columns.map(textOf), ['あ'.repeat(24), 'いい']);
+  assert.ok(columns.every(({slot}) => slot.vertical));
+  const full = new MessageLayout(encodeCp932('あ'.repeat(22)), '', page);
+  const both = [...full.rest(), ...rest('いい', {x: full.x - 42, top: 48})];
+  assert.deepEqual(shown(both).map(textOf), ['あ'.repeat(22), 'いい']);
+  assert.deepEqual(
+    [0, 22].map((i) => [columns[0].slot.glyphs[i].x, columns[0].slot.glyphs[i].y]),
+    [
+      [1200, 69],
+      [1158, 69],
+    ],
+  );
+
+  // An option can be clicked.
+  const [option] = shown(rest('ああ'), {button: true, opacity: () => 0.6});
+  assert.ok(option.slot.interactive && option.slot.classes.includes('game-text-button'));
+  // What covers a part of the text takes the clicks. The hidden part keeps its place.
+  const [covered] = shown(rest('ああ'), {opacity: (x) => (x < 366 ? 1 : 0)});
+  assert.equal(covered.slot.interactive, false);
+  assert.deepEqual(
+    covered.slot.glyphs.map(({alpha}) => alpha),
+    [255, 1],
+  );
+  assert.equal(shown(rest('ああ'), {opacity: () => 0}).length, 0);
 });
 
 test('vertical pages write columns from right to left', () => {

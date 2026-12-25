@@ -109,6 +109,7 @@ select it by:
 | `.game-text-overlay`                                    | BGI: glyphs drawn in a window layer, not the window's text                               |
 | `.game-text-marker`                                     | BGI: end-of-dialogue controls, such as the wait marker                                   |
 | `.game-text-body`, `.game-text-name`, `.game-text-ruby` | NOAH: layout role                                                                        |
+| `.game-text-button`                                     | Himorogi: a choice or a save slot, where a click still reaches the game                  |
 | `.game-text-source-<kind>`                              | NOAH: drawing source (`scene`, `backlog`, `dialog`, `tips-description`, `save-label`, …) |
 | `[data-font-size="N"]`                                  | native font size in pixels                                                               |
 
@@ -133,6 +134,11 @@ Validation uses synthetic fonts, pixels and strings. Game-asset visual review is
 left to the user.
 
 ## codeX RScript
+
+`src/text/dom-text-overlay.ts` holds what a player with an overlay needs beside the slots: the
+placement over the canvas, updates that leave unchanged text alone, columns of vertical text, the
+reader's style, the wheel and the right button over the text, and giving the focus back to the canvas
+when text that had it is gone. RScript and Himorogi use it.
 
 RScript text objects keep the decoded characters, colours and faces of their
 glyphs, so the RScript player needs no raster tracking. Without a custom style the
@@ -162,3 +168,21 @@ Shift is left to dictionary extensions in DOM mode instead of hiding the message
 window, and Control does not start skipping while text is selected, so it can be
 used to copy. The mouse wheel and the right button over the text still reach the
 game; the right button opens the browser menu while text is selected.
+
+## Himorogi
+
+The engine writes its text on layers, which keep the characters. The canvas knows the layers that a
+frame shows and what is drawn over them, so DOM mode needs nothing from the scenario or the screens
+(`src/engines/himorogi/browser/`). It covers messages, names, choices, the backlog and the previews of the
+save slots. Lines that a scene shows as pictures have no characters.
+
+- A layer can hold several paragraphs. The lines of a message belong together until the script breaks one.
+  Copying therefore joins the lines of a message, but not two messages of a vertical page.
+- A character keeps the share of its opacity that what covers it leaves, read from the pixels of the pictures
+  above. Text below a page or a movie is gone. Text that a dialog covers or dims cannot be selected, so that the
+  dialog gets every click.
+- A crossfade leaves text alone that is the same before and after it.
+- A click on text does nothing, except on a choice or a save slot (`game-text-button`), where it goes to the game
+  unless it selected something. The pointer over the text still lights up a choice.
+- With a custom style, the canvas draws no text layers. The pictures in saves keep the text.
+- Control does not skip while text is selected.

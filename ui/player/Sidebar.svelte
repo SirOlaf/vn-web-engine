@@ -11,7 +11,7 @@
     textHelp,
     saveFiles,
     options,
-  }: {entry: PlayerEntry; textHelp?: Snippet; saveFiles: Snippet; options?: Snippet} = $props();
+  }: {entry: PlayerEntry; textHelp: Snippet; saveFiles: Snippet; options?: Snippet} = $props();
 </script>
 
 <aside id="sidebar" aria-label="Game options">
@@ -60,17 +60,15 @@
       <p id="fullscreen-help" role="status" hidden></p>
     </section>
     <InstallationFiles />
-    {#if textHelp}
-      <section>
-        <h2>Text rendering</h2>
-        <label class="sr-only" for="text-mode">Text rendering mode</label>
-        <select id="text-mode" aria-describedby="text-help">
-          <option value="native">Native</option><option value="dom">DOM text</option>
-        </select>
-        <p id="text-help">{@render textHelp()}</p>
-        <DomTextStyle />
-      </section>
-    {/if}
+    <section>
+      <h2>Text rendering</h2>
+      <label class="sr-only" for="text-mode">Text rendering mode</label>
+      <select id="text-mode" aria-describedby="text-help">
+        <option value="native">Native</option><option value="dom">DOM text</option>
+      </select>
+      <p id="text-help">{@render textHelp()}</p>
+      <DomTextStyle />
+    </section>
     {@render saveFiles()}
     {@render options?.()}
     <AudioDiagnostics />
