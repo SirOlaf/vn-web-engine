@@ -85,7 +85,7 @@ export interface HimorogiHost {
    * the canvas and resolves to true, or to false when the movie could not be played.
    */
   playMovie(path: string, skippable: boolean): Promise<boolean>;
-  saveConfig(bytes: Uint8Array): void;
+  saveConfig(bytes: Uint8Array): Promise<void>;
   readSave(name: string): Promise<Uint8Array | null>;
   writeSave(name: string, bytes: Uint8Array): Promise<void>;
   /** The time a save is marked with. */
@@ -100,8 +100,8 @@ export interface HimorogiHost {
 
 /**
  * The host of a game that can end while it waits. What it asked for does not arrive after that, so
- * nothing goes on that would load, draw or sound. Only a stored save is still reported, because the
- * configuration remembers it.
+ * nothing goes on that would load, draw or sound. Only writes are still reported: the configuration
+ * remembers a stored save, and the player is told of one that failed.
  */
 export function untilEnded(host: HimorogiHost, ended: () => boolean): HimorogiHost {
   const arriving = <T>(answer: Promise<T>): Promise<T> =>

@@ -1,3 +1,4 @@
+import {claimGame} from '../../src/platform/game-lock.js';
 import {IndexedDbStore} from '../../src/platform/store.js';
 
 export interface SaveFileEntry {
@@ -63,7 +64,14 @@ export function flatSaveFiles(
     },
     async import(name, bytes) {
       check(name, bytes);
-      await withStore((store) => store.put(key(name), bytes));
+      const release = await claimGame(namespace!);
+      // The game would write over the file with what it holds.
+      if (!release) throw new Error('This game is running in another tab. Close it there first.');
+      try {
+        await withStore((store) => store.put(key(name), bytes));
+      } finally {
+        release();
+      }
       return {id: key(name), message: `${name} imported.`};
     },
   };

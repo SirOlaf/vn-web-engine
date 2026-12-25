@@ -85,10 +85,11 @@ export class MessageLayout {
       this.marks = 0;
     }
     if (this.lineBytes > LINE_BYTES) {
-      if (this.hangs(String.fromCharCode(decodeCp932Code(this.code())))) this.place(placed);
-      // A finished vertical page keeps its position for the following message.
-      if (!this.vertical || !this.done) this.newLine();
-      else this.lineBytes = 0;
+      const hanging = this.hangs(String.fromCharCode(decodeCp932Code(this.code())));
+      if (hanging) this.place(placed);
+      // A message that ends with a hanging character stays in its column of a page.
+      if (this.vertical && hanging && this.done) this.lineBytes = 0;
+      else this.newLine();
     }
     return placed;
   }

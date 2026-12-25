@@ -167,16 +167,16 @@ player has taken before.
 
 ### Text
 
-| Op   | Counts                  | Effect                                                                                                                                                                     |
-| ---- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0C` | 12869 10266 10990 10283 | Set the message number `u32@4`, the index into the read flags. Ends a fast-forward at an unread message unless the player allows skipping unread text                      |
-| `00` | 19884 15228 16592 15525 | Show a message and wait                                                                                                                                                    |
-| `3F` | 300 365 291 616         | Add a line to the backlog without showing it                                                                                                                               |
-| `40` | 911 824 1350 1521       | `u8@2`: 0 hides and 1 shows the message window; 2 clears a second scene flag                                                                                               |
-| `4C` | 21 38 45 34             | Clear the page                                                                                                                                                             |
-| `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                                                    |
-| `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon. In Hiver, 2 also lets the player use the [message window](#screens-of-hiver)                                                 |
-| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, 1 a page of vertical text on `system/window1.png`; from Été, 2 only shows the buttons, without the one that hides the window |
+| Op   | Counts                  | Effect                                                                                                                                                                                                                |
+| ---- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0C` | 12869 10266 10990 10283 | Set the message number `u32@4`, the index into the read flags. Ends a fast-forward at an unread message unless the player allows skipping unread text                                                                 |
+| `00` | 19884 15228 16592 15525 | Show a message and wait                                                                                                                                                                                               |
+| `3F` | 300 365 291 616         | Add a line to the backlog without showing it                                                                                                                                                                          |
+| `40` | 911 824 1350 1521       | `u8@2`: 0 hides and 1 shows the message window; 2 clears a second scene flag                                                                                                                                          |
+| `4C` | 21 38 45 34             | Clear the page                                                                                                                                                                                                        |
+| `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                                                                                               |
+| `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon. In Hiver, 2 also lets the player use the [message window](#screens-of-hiver)                                                                                            |
+| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, 1 a page of vertical text on `system/window1.png`; from Été, 2 only shows the buttons, in Hiver without the one that hides the window (no script of the others uses it) |
 
 A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
 name for the next message or backlog line. That line also takes the voice name.
@@ -207,7 +207,7 @@ options. The name beside it comes from the latest line of the backlog (`0x1002A5
 | `51` | 6 3 7 8              | Stop shaking                                                                                  |
 | `83` | 0 0 0 5              | Flash: colour `u8@2` (white, red, blue, green), count `u8@3`, half-period `u32@4` ms          |
 | `35` | 140 80 60 48         | Animate the lily gauge: `u8@3` is 1 or 2                                                      |
-| `0E` | 1185 1549 1405 1871  | Wait `u32@4` ms, or until the player advances                                                 |
+| `0E` | 1185 1549 1405 1871  | Wait `u32@4` ms and two frames (`0x10021FC0`), or until the player advances                   |
 
 There are ten sprite slots, drawn in slot order.
 
@@ -231,7 +231,8 @@ There are ten sprite slots, drawn in slot order.
 | `BE` | 0 12 4 7            | Raise channel 1 to `u8@3` percent over `u32@4` ms                                              |
 
 There are two sound effect channels. The percentages multiply the player's volume setting and change
-linearly. `23` returns the music to 100 percent and `29` channel 1. `BB` to `BE` do nothing without a
+linearly. `23` returns the music to 100 percent and `29` channel 1. `28` and `2D` start their sound without
+the percentage. `BB` to `BE` do nothing without a
 sound on their channel, and `BB` also when the setting is 0 (`0x1001EE80` of Été). Loading and the end of
 a fast-forward play channel 1 without its percentage (`0x10029320`); Hiver applies it (`0x1002DDC0`). Hiver
 also remembers for each channel whether its sound loops, and plays only those sounds again that do.
@@ -426,6 +427,10 @@ When a line is full, one following character is still placed on it if it may not
 line: `、。！？）」』☆♪` and small kana except `ヮ`, listed at `0x10023B90`. From Automne, `”` and `》` may
 too (`0x10024730` of Automne).
 
+On a vertical page, a message that ends with its 22nd character of a column moves on to the next one, and the
+message after it one further, so that a column stays empty. One that ends with a following character
+does not. The icon that waits for the player is at the place of the next character (`0x10020D30`).
+
 - `81 90` (`＄`) forces a line break. It is recognized only directly after a character: at the
   start of a message, after ruby, after another break or after a hanging character it would be
   printed.
@@ -437,7 +442,8 @@ No script of any volume contains one of these exceptions (**Checked**).
 
 Characters appear at intervals from the table `0 0 5 10 15 20 30 50 60 80 100` ms, indexed by
 `(100 - speed) / 10`. At speed 100, or when the player advances, the whole message appears.
-At least one frame passes per character.
+At least one frame passes per character, and at least two on a vertical page, which takes a frame for
+the delay even when there is none (`0x10023CE0`, `0x100248E0`).
 
 Auto mode waits for the voice to end, or `30 * (100 - autoSpeed)` ms without one. Skip mode
 stops at unread messages unless the player allows skipping them.

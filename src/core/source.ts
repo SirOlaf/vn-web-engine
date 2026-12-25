@@ -103,7 +103,7 @@ export class BlobSource implements ByteSource {
 /** True when every read returns a new array that no other holder references. */
 export function readsFreshBytes(source: ByteSource): boolean {
   while (source instanceof SliceSource) source = source.source;
-  return source instanceof BlobSource;
+  return source instanceof BlobSource || source instanceof XorSource;
 }
 export class HttpSource implements ByteSource {
   constructor(
@@ -161,6 +161,33 @@ export class SliceSource implements ByteSource {
   read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
     checkRange(this.size, offset, length);
     return this.source.read(this.offset + offset, length, signal);
+  }
+}
+/** A source whose bytes are combined with a key that repeats from its beginning. */
+export class XorSource implements ByteSource {
+  readonly size: number;
+  constructor(
+    readonly source: ByteSource,
+    /** Its length is a multiple of four. */
+    readonly key: Uint8Array,
+  ) {
+    if (!key.length || key.length % 4) throw new Error('Invalid key length');
+    this.size = source.size;
+  }
+  async read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
+    const read = await this.source.read(offset, length, signal);
+    const bytes = readsFreshBytes(this.source) ? read : new Uint8Array(read);
+    const {key} = this;
+    const turned = Uint8Array.from(key, (_, i) => key[(offset + i) % key.length]!);
+    // Whole words are combined at once. A fresh array begins with its buffer, where words are aligned.
+    const keyWords = new Uint32Array(turned.buffer),
+      words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2);
+    for (let i = 0, k = 0; i < words.length; i++) {
+      words[i]! ^= keyWords[k]!;
+      if (++k === keyWords.length) k = 0;
+    }
+    for (let i = words.length * 4; i < bytes.length; i++) bytes[i]! ^= turned[i % key.length]!;
+    return bytes;
   }
 }
 

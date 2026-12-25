@@ -177,6 +177,7 @@ export class ConfigurationScreen extends PageScreen {
           context.music.refreshVolume();
           break;
         case CLOSE_BUTTON:
+          context.voice.stop();
           return this.close('sys_ok');
       }
     }
@@ -196,7 +197,6 @@ export class ConfigurationScreen extends PageScreen {
   }
   private close(sound: string): null {
     this.context.play(sound);
-    this.context.voice.stop();
     this.hoveredBox = -1;
     return this.leave(this.overTitle ? 'title' : 'close');
   }

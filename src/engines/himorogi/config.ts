@@ -1,6 +1,6 @@
 import {byteDataView} from '../../core/binary.js';
 import type {HimorogiRevision, HimorogiUnlock} from './revision.js';
-import {SLOTS_PER_PAGE} from './save-data.js';
+import {QUICK_SLOT, SLOTS_PER_PAGE} from './save-data.js';
 
 /** Name of the configuration in the save storage; it also holds the player's progress. */
 export const CONFIG_FILE = 'CONFIG.DAT';
@@ -198,9 +198,10 @@ export class HimorogiConfig {
   get lastSave(): number {
     return this.u32(LAST_SAVE) - 1;
   }
+  /** The quick save is not marked as the last one (0x1002B600). */
   rememberSave(slot: number): void {
     this.write(SAVE_PAGE, Math.trunc(slot / SLOTS_PER_PAGE));
-    this.write(LAST_SAVE, slot + 1);
+    this.write(LAST_SAVE, slot === QUICK_SLOT ? 0 : slot + 1);
   }
 
   isRead(message: number): boolean {

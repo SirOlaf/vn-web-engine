@@ -7,6 +7,7 @@ import {HimorogiFiles, himorogiPathKey} from '../../src/engines/himorogi/files.j
 import {himorogiSelectedPath} from '../../src/engines/himorogi/installation-markers.js';
 import {identifyHimorogi, type HimorogiRevision} from '../../src/engines/himorogi/revision.js';
 import {BrowserPageFullscreenHost} from '../../src/platform/browser-page-fullscreen.js';
+import {claimGame} from '../../src/platform/game-lock.js';
 import type {CachedInstallation, InstallationFile} from '../../src/platform/installation-cache.js';
 import type {InstallationSelection} from '../../src/platform/installation-picker.js';
 import {IndexedDbStore} from '../../src/platform/store.js';
@@ -46,9 +47,12 @@ interface Installation {
   readonly files: HimorogiFiles;
   readonly revision: HimorogiRevision;
   readonly saves: IndexedDbStore;
+  readonly namespace: readonly string[];
 }
 let installation: Installation | null = null,
   player: HimorogiBrowserPlayer | null = null,
+  /** The running game has the saves for itself, unless this resolves to null. */
+  claim: ReturnType<typeof claimGame> | null = null,
   selectedInstallation: CachedInstallation | null = null,
   busy = false,
   started = false,
@@ -62,9 +66,14 @@ function updateControls(): void {
   play.disabled = busy || started || saveBusy || !installation;
   installationControls.refresh();
 }
-function closeInstallation(): void {
+function closePlayer(): void {
   player?.dispose();
   player = null;
+  void claim?.then((release) => release?.());
+  claim = null;
+}
+function closeInstallation(): void {
+  closePlayer();
   installation?.saves.close();
   installation = null;
   activeHimorogiGame.set(null);
@@ -82,7 +91,8 @@ async function loadInstallation(cached: CachedInstallation): Promise<void> {
   const revision = await identifyHimorogi(await library.read(0, library.size));
   const files = new HimorogiFiles((path) => byPath.get(path));
   const game = himorogiGame(revision);
-  installation = {files, revision, saves: await IndexedDbStore.open(game.namespace)};
+  const {namespace} = game;
+  installation = {files, revision, namespace, saves: await IndexedDbStore.open(namespace)};
   activeHimorogiGame.set(game);
   rememberLastPlayed('himorogi', revision.title);
   document.title = `${revision.title} · VN Web Engine`;
@@ -131,8 +141,7 @@ const installationControls = mountInstallationControls({
 
 function stopped(error?: unknown): void {
   started = false;
-  player?.dispose();
-  player = null;
+  closePlayer();
   surface.replaceChildren();
   element('welcome').hidden = false;
   const message =
@@ -145,10 +154,19 @@ function stopped(error?: unknown): void {
   updateControls();
 }
 
-function storage(store: IndexedDbStore): HimorogiSaveStorage {
+/**
+ * The saves of a game that starts. Every game writes the whole configuration, which also holds the
+ * progress, so the first read fails while the game runs in another tab.
+ */
+function storage({saves, namespace}: Installation): HimorogiSaveStorage {
+  const claimed = (claim = claimGame(namespace));
   return {
-    read: (name) => store.get(name),
-    write: (name, bytes) => store.put(name, bytes),
+    async read(name) {
+      if (!(await claimed))
+        throw new Error('It is already running in another tab. Close it there first.');
+      return saves.get(name);
+    },
+    write: (name, bytes) => saves.put(name, bytes),
   };
 }
 
@@ -171,12 +189,13 @@ function gameNotices(): {readonly element: HTMLElement; show(message: string): v
   };
 }
 
-function run({files, revision, saves}: Installation): void {
+function run(opened: Installation): void {
+  const {files, revision} = opened;
   const notices = gameNotices();
   player = new HimorogiBrowserPlayer({
     files,
     revision,
-    saves: storage(saves),
+    saves: storage(opened),
     document,
     display: {
       get fullScreen() {

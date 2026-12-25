@@ -3,6 +3,7 @@ import {decodeVorbis} from '../../../audio/vorbis-decoder.js';
 import {workerSourceOf} from '../../../core/worker-source.js';
 import {canvasPoint} from '../../../graphics/object-fit.js';
 import {TouchMouse, type TouchMousePoint} from '../../../input/touch-mouse.js';
+import {WheelNotches} from '../../../input/wheel-notches.js';
 import {CanvasGlyphRasterizer} from '../../../text/browser-gdi-glyphs.js';
 import type {YuvFrame} from '../../../video/frame.js';
 import {YuvRenderer} from '../../../video/renderer.js';
@@ -208,10 +209,7 @@ export class HimorogiBrowserPlayer {
         new BrowserTextLayer(document, rasterizers[face], width, height, button),
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),
       playMovie: (path, skippable) => this.playMovie(path, skippable),
-      saveConfig: (bytes) =>
-        void this.options.saves.write(CONFIG_FILE, bytes).catch((error: unknown) => {
-          this.options.notice(error instanceof Error ? error.message : String(error));
-        }),
+      saveConfig: (bytes) => this.options.saves.write(CONFIG_FILE, bytes),
       readSave: (name) => this.options.saves.read(name),
       writeSave: (name, bytes) => this.options.saves.write(name, bytes),
       localTime: () => new Date(),
@@ -283,22 +281,22 @@ export class HimorogiBrowserPlayer {
 
   /** Plays a movie above the game until it ends or the right button or Control skips it. */
   private async playMovie(path: string, skippable: boolean): Promise<boolean> {
-    const source = await this.options.files.open(path);
-    if (!source) {
-      this.options.diagnostic(`Missing movie ${path}`);
-      return false;
-    }
-    const voice = new StreamMovieVoice(this.context, await workerSourceOf(source));
+    let voice: StreamMovieVoice | undefined;
     let shown: YuvFrame | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     try {
-      voice.pause(false);
+      const source = await this.options.files.open(path);
+      if (!source) throw new Error('It is missing.');
+      const playing = new StreamMovieVoice(this.context, await workerSourceOf(source));
+      voice = playing;
+      playing.pause(false);
       await new Promise<void>((resolve, reject) => {
         timer = setInterval(() => {
           try {
             if (this.abort.signal.aborted) return resolve();
-            const snapshot = voice.snapshot();
-            const info = voice.metadata;
+            if (skippable && this.game.input.holdsControl) return resolve();
+            const snapshot = playing.snapshot();
+            const info = playing.metadata;
             if (info && snapshot.frame && snapshot.frame !== shown) {
               shown = snapshot.frame;
               if (this.movieCanvas.width !== info.width) this.movieCanvas.width = info.width;
@@ -327,12 +325,14 @@ export class HimorogiBrowserPlayer {
       }
       return true;
     } catch (error) {
-      this.options.diagnostic(`Movie ${path}: ${error instanceof Error ? error.message : error}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      this.options.diagnostic(`Movie ${path}: ${reason}`);
+      this.options.notice(`A movie could not be played: ${reason}`);
       return false;
     } finally {
       clearInterval(timer);
       this.skipMovie = null;
-      voice.dispose();
+      voice?.dispose();
       this.movieCanvas.style.display = 'none';
       this.movieShown = false;
     }
@@ -383,6 +383,12 @@ export class HimorogiBrowserPlayer {
         }
         const {x, y} = canvasPoint(this.canvas, event);
         input.move(x, y);
+        // A button pressed while another is held is reported as a movement.
+        if (event.button === 0 && event.buttons & 1) this.press('left');
+        else if (event.button === 2 && event.buttons & 2) {
+          this.rightOnCanvas = true;
+          this.press('right');
+        }
       },
       {signal},
     );
@@ -424,11 +430,13 @@ export class HimorogiBrowserPlayer {
       {signal},
     );
     canvas.addEventListener('contextmenu', (event) => event.preventDefault(), {signal});
+    const notches = new WheelNotches();
     canvas.addEventListener(
       'wheel',
       (event) => {
         event.preventDefault();
-        if (event.deltaY) input.scroll(event.deltaY < 0 ? 1 : -1);
+        const notch = notches.take(event);
+        if (notch) input.scroll(-notch);
       },
       {signal, passive: false},
     );
@@ -436,7 +444,6 @@ export class HimorogiBrowserPlayer {
       'pointerdown',
       ({button, target}) => {
         this.rightOnCanvas = button === 2 && target === canvas;
-        if (target === canvas) this.domText.deselect();
       },
       {signal, capture: true},
     );
@@ -445,9 +452,9 @@ export class HimorogiBrowserPlayer {
       'keydown',
       (event) => {
         if (event.key === 'Control') {
-          if (this.skipMovie) this.skipMovie();
+          this.skipMovie?.();
           // Control copies a selection.
-          else if (!this.domText.selected) input.holdControl();
+          if (!this.domText.selected) input.holdControl();
         } else if (event.key === 'Enter') {
           event.preventDefault();
           if (!event.repeat) this.press('left');
@@ -466,12 +473,28 @@ export class HimorogiBrowserPlayer {
       },
       {signal},
     );
-    this.panel.addEventListener('focusout', () => input.releaseControl(), {signal});
-    // A hidden page may be discarded without another event.
-    this.options.document.addEventListener(
+    // The release of a key that is held goes to whatever has the focus by then.
+    const {document} = this.options;
+    const inPanel = (node: Node | null): boolean => this.panel.contains(node);
+    this.panel.addEventListener(
+      'focusout',
+      ({relatedTarget}) => {
+        if (inPanel(relatedTarget as Node | null)) return;
+        // Text that is taken away loses the focus, and the canvas gets it at once.
+        queueMicrotask(() => {
+          if (!inPanel(document.activeElement)) input.releaseControl();
+        });
+      },
+      {signal},
+    );
+    document.defaultView?.addEventListener('blur', () => input.releaseControl(), {signal});
+    document.addEventListener(
       'visibilitychange',
       () => {
-        if (this.options.document.visibilityState === 'hidden') this.game.saveProgress();
+        if (document.visibilityState !== 'hidden') return;
+        input.releaseControl();
+        // A hidden page may be discarded without another event.
+        this.game.saveProgress();
       },
       {signal},
     );

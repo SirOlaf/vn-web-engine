@@ -56,6 +56,11 @@ export class ChoiceScreen {
     });
   }
 
+  /** The player can still choose. */
+  get asks(): boolean {
+    return this.ready && !this.selected;
+  }
+
   /** Returns the option once its selection has been shown, which the player can cut short. */
   update(now: number): number | null {
     const {host, input, config, play} = this.context;

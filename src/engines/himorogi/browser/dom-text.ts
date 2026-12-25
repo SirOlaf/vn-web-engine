@@ -15,14 +15,33 @@ export interface HimorogiDomTextOptions {
   cancel(): void;
 }
 
+type SelectionEnds = Pick<
+  Selection,
+  'anchorNode' | 'anchorOffset' | 'focusNode' | 'focusOffset'
+> | null;
+/** Where a selection begins and ends now. */
+function ends(selection: Selection | null): SelectionEnds {
+  if (!selection) return null;
+  const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
+  return {anchorNode, anchorOffset, focusNode, focusOffset};
+}
+
+const sameEnds = (a: SelectionEnds, b: SelectionEnds): boolean =>
+  a?.anchorNode === b?.anchorNode &&
+  a?.anchorOffset === b?.anchorOffset &&
+  a?.focusNode === b?.focusNode &&
+  a?.focusOffset === b?.focusOffset;
+
 /** Selectable text over the text the canvas shows. */
 export class HimorogiDomText {
   private readonly overlay: DomTextOverlay;
   /** What the canvas had drawn when the text was last shown. */
   private shown = '';
+  /** The last press was on the text, when this was selected. */
+  private pressed: {readonly selection: SelectionEnds} | null = null;
 
   constructor(private readonly options: HimorogiDomTextOptions) {
-    const {canvas, move, click, release} = options;
+    const {document, parent, canvas, move, click, release} = options;
     const {element} = canvas;
     this.overlay = new DomTextOverlay({
       ...options,
@@ -31,7 +50,16 @@ export class HimorogiDomText {
       height: element.height,
       text: () => textSlots(canvas.texts()),
       hideText: (hidden) => (canvas.hidesText = hidden),
+      paragraphs: true,
     });
+    parent.addEventListener(
+      'pointerdown',
+      ({target}) => {
+        const onText = target instanceof Node && this.element.contains(target);
+        this.pressed = onText ? {selection: ends(document.getSelection())} : null;
+      },
+      {capture: true},
+    );
     this.overlay.element.addEventListener('pointermove', (event) => {
       if (event.pointerType !== 'touch') move(event);
     });
@@ -39,7 +67,14 @@ export class HimorogiDomText {
     this.overlay.element.addEventListener('pointerup', release);
     this.overlay.element.addEventListener('click', (event) => {
       const {target} = event;
-      if (this.selected || !(target instanceof Element) || !target.closest(`.${BUTTON_CLASS}`))
+      const {pressed} = this;
+      this.pressed = null;
+      if (!(target instanceof Element) || !target.closest(`.${BUTTON_CLASS}`)) return;
+      // A press on the canvas can end over text that appeared meanwhile. Assistive software may
+      // click without any press.
+      if (!pressed && event.detail) return;
+      // The press selected something. What was selected before goes only after the click.
+      if (pressed && this.selected && !sameEnds(pressed.selection, ends(document.getSelection())))
         return;
       // A finger was not there before.
       move(event);
@@ -53,9 +88,6 @@ export class HimorogiDomText {
   /** Text is selected inside the layer. */
   get selected(): boolean {
     return this.overlay.selected;
-  }
-  deselect(): void {
-    this.overlay.deselect();
   }
   relayout(): void {
     this.overlay.relayout();

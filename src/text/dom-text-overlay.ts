@@ -1,4 +1,5 @@
 import {objectFitPlacement} from '../graphics/object-fit.js';
+import {WheelNotches} from '../input/wheel-notches.js';
 import {DomGlyphSlots} from './dom-glyph-slots.js';
 import {getDomTextStyle, subscribeDomTextStyle} from './dom-text-style.js';
 import {slotText, type GlyphSlot} from './glyph-slots.js';
@@ -19,6 +20,8 @@ export interface DomTextOverlayOptions {
   readonly height: number;
   /** The text the game shows, in drawing order. */
   text(): Iterable<ShownSlot>;
+  /** Every slot is a paragraph, which copying puts on a line of its own. */
+  readonly paragraphs?: boolean;
   /** Stops the canvas drawing text while styled browser text presents it. */
   hideText(hidden: boolean): void;
   /** Input over the text that belongs to the game. */
@@ -38,30 +41,42 @@ export class DomTextOverlay {
   private readonly unsubscribeStyle: () => void;
   private enabled = false;
   private frame = 0;
+  /** The mouse button that is held was pressed with (true) or without text selected. */
+  private pressedSelected: boolean | null = null;
 
   constructor(private readonly options: DomTextOverlayOptions) {
     const {parent, canvas, width, height} = options;
-    this.slots = new DomGlyphSlots(parent, {overlay: true});
+    this.slots = new DomGlyphSlots(parent, {overlay: true, paragraphs: options.paragraphs});
     this.slots.setSize(width, height);
     this.element.hidden = true;
     this.resize = new ResizeObserver(() => this.relayout());
     this.resize.observe(canvas);
     this.relayout();
     this.unsubscribeStyle = subscribeDomTextStyle(() => this.restyle());
+    const notches = new WheelNotches();
     this.element.addEventListener(
       'wheel',
       (event) => {
         event.preventDefault();
-        if (event.deltaY) options.wheel(event.deltaY < 0);
+        const notch = notches.take(event);
+        if (notch) options.wheel(notch < 0);
       },
       {passive: false},
     );
-    // The browser menu stays available for copying a selection.
+    this.element.addEventListener('pointerdown', ({pointerType}) => {
+      this.pressedSelected = pointerType === 'mouse' ? this.selected : null;
+    });
+    this.element.addEventListener('pointerup', () => (this.pressedSelected = null));
+    // The browser menu stays available for copying a selection. WebKit asks for the menu while the
+    // button is held, and first selects the word below the pointer.
     this.element.addEventListener('contextmenu', (event) => {
-      if (this.selected) return;
+      if (this.pressedSelected ?? this.selected) return;
       event.preventDefault();
+      this.deselect();
       options.cancel();
     });
+    // The canvas cannot be selected, so the browser leaves a selection as it is.
+    canvas.addEventListener('pointerdown', () => this.deselect());
   }
 
   get element(): HTMLElement {
@@ -79,8 +94,7 @@ export class DomTextOverlay {
     );
   }
 
-  /** The canvas cannot be selected, so a click on it leaves a selection as it is. */
-  deselect(): void {
+  private deselect(): void {
     if (this.selected) this.options.document.getSelection()?.removeAllRanges();
   }
 
@@ -138,11 +152,12 @@ export class DomTextOverlay {
     }
     for (const id of this.shown.keys()) if (!visible.has(id)) this.shown.delete(id);
     this.slots.retain(visible);
-    // Text that had the focus is gone, and keys would no longer reach the game.
+    // Text that had the focus is gone or hidden, and keys would no longer reach the game.
     if (focused && !this.focused) this.options.canvas.focus({preventScroll: true});
   }
   private get focused(): boolean {
-    return this.element.contains(this.options.document.activeElement);
+    const {activeElement} = this.options.document;
+    return this.element.contains(activeElement) && !activeElement?.closest('[hidden]');
   }
 
   /** Keeps right-to-left columns anchored as more glyphs are revealed. */

@@ -90,7 +90,10 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
   not shorten the sequence. After the end of the scenario, a click or Control passes a sequence that was watched
   before it is even shown.
 - Returning to an earlier choice forgets what was examined since the story began.
-- The setting that skips effects also skips the black before a movie of the extras.
+- The setting that skips effects also skips the black before a movie of the extras. A click hurries the fades
+  after it, as it does all others; in the original, only the right button does.
+- Once _Hiver_ has another opening, a fast-forward stops at that one until it has been seen. The original looks
+  whether the first opening was seen, and passes the other one.
 - After a fast-forward, a page of vertical text in _Printemps_ shows the messages before the current
   one, as in later volumes. The forward button stops the voice in every volume.
 - Opening a screen ends auto and skip mode. In the original, the first click in the screen does, and is
@@ -98,14 +101,19 @@ the opcodes its scripts use; differences belong in `HimorogiRevision`.
 - In the original, returning to a choice forgets where movements led, so `75` can take away a sprite
   that stands still. Here it only takes away sprites that have moved.
 - The scenario stands still while its tab is hidden; music and voices play on.
+- The original starts only once. Here a volume does not start while it runs in another tab, which would write
+  over its progress, and its saves cannot be imported meanwhile.
+- A touchpad sends many small movements. They add up to the notches of a wheel, each of which passes a message.
 - Text uses the browser's rendering of ＭＳ 明朝, or another Mincho font where it is missing.
 
 ## Checks
 
 `npm run verify:himorogi -- "/path/to/game"` recognizes every archive entry, parses every script and plays the
-scenario to its end without output. Along the way it saves, restores each save in another game and
-compares what that game saves, and does the same with the saves in the installation. An optional second
+scenario to its end without output. Along the way it saves, compares each save with the game, restores it in
+another game and compares what that game saves. It also restores the saves in the installation. An optional second
 argument selects the option to take in every choice, or one after the other for a number like `0120`. A
 third one lists clear flags of an earlier playthrough, like `1,2`. In volumes with such scripts, it also
-returns to every choice taken, and plays the epilogue and the replays of the endings. In _Hiver_ it examines
-everything there is. `tests/himorogi.test.mjs` covers the systems with synthetic scripts.
+returns to every choice taken, and plays the epilogue and the replays of the endings. A single choice of
+options only leads through some of the scripts, so it then plays each of them by itself, and uses every screen at
+random. In _Hiver_, `0200332312110210120002030` leads to an investigation, where it examines everything there
+is. It cannot tell whether a frame looks right. `tests/himorogi.test.mjs` covers the systems with synthetic scripts.

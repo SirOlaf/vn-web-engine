@@ -5,6 +5,7 @@ import {
   type TouchMouseFrame,
   type TouchMousePoint,
 } from '../../../input/touch-mouse.js';
+import {WheelNotches} from '../../../input/wheel-notches.js';
 import {watchBrowserWindowActivation} from '../../../platform/browser-window-activation.js';
 import {BrowserWindowsMessageBoxHost} from '../../../platform/windows-message-box.js';
 import {workerSourceOf} from '../../../core/worker-source.js';
@@ -296,11 +297,13 @@ export class RScriptBrowserPlayer {
       },
       {signal},
     );
+    const notches = new WheelNotches();
     canvas.addEventListener(
       'wheel',
       (event) => {
         event.preventDefault();
-        if (event.deltaY) this.game.wheel(event.deltaY < 0);
+        const notch = notches.take(event);
+        if (notch) this.game.wheel(notch < 0);
       },
       {signal, passive: false},
     );

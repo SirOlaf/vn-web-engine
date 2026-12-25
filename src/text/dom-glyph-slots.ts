@@ -109,6 +109,8 @@ export interface DomGlyphSlotsOptions {
    * and dictionary lookups only. A reader style still shows the text in its own style.
    */
   readonly overlay?: boolean;
+  /** Every slot is a paragraph, which copying puts on a line of its own. */
+  readonly paragraphs?: boolean;
 }
 
 /** One light-DOM Text node per slot. Raster adapters preserve native line
@@ -145,17 +147,30 @@ export class DomGlyphSlots {
     const selection = document.getSelection();
     if (!event.clipboardData || selection?.rangeCount !== 1 || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
-    for (const {node, newlines} of this.nodes.values()) {
-      if (!newlines || range.startContainer !== node || range.endContainer !== node) continue;
+    if (!this.element.contains(range.commonAncestorContainer)) return;
+    const selected: string[] = [];
+    let wrapped = false;
+    for (const {box, node, newlines} of this.nodes.values()) {
+      if (box.hidden || box.inert || !range.intersectsNode(node)) continue;
+      const text = node.data.slice(
+        node === range.startContainer ? range.startOffset : 0,
+        node === range.endContainer ? range.endOffset : undefined,
+      );
+      if (!text) continue;
       // Native visual wraps are presentation-only, as in slotText's source string.
-      event.clipboardData.setData('text/plain', range.toString().replaceAll('\n', ''));
-      event.preventDefault();
-      return;
+      selected.push(newlines ? text.replaceAll('\n', '') : text);
+      wrapped ||= newlines ?? false;
     }
+    // Whether several slots belong together is only known where each is a paragraph.
+    if (selected.length > 1 ? !this.paragraphs : !wrapped) return;
+    event.clipboardData.setData('text/plain', selected.join('\n'));
+    event.preventDefault();
   };
   private readonly overlay: boolean;
+  private readonly paragraphs: boolean;
   constructor(parent: HTMLElement, options: DomGlyphSlotsOptions = {}) {
     this.overlay = options.overlay ?? false;
+    this.paragraphs = options.paragraphs ?? false;
     installLayoutRules();
     this.element.className = 'game-glyph-slots';
     this.element.style.cssText =
@@ -253,6 +268,15 @@ export class DomGlyphSlots {
         node.data[prefix] === displayed[prefix]
       )
         prefix++;
+      // Other text takes the place of what is selected, of which only a common beginning would stay.
+      // One that began in another slot may only reach this one, as an icon that is animated.
+      const selection = document.getSelection();
+      if (prefix < node.length && selection?.rangeCount && !selection.isCollapsed) {
+        const {startContainer} = selection.getRangeAt(0);
+        const begins = text.contains(startContainer);
+        if (begins || (this.paragraphs && selection.containsNode(node, true)))
+          selection.removeAllRanges();
+      }
       node.replaceData(prefix, node.length - prefix, displayed.slice(prefix));
     }
     const size = Math.min(content.size, bounds.height) * (styled ? custom.scale : 1),

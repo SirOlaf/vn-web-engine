@@ -53,7 +53,8 @@ export class MessageWindow {
   private buttonsDrawn = false;
   private gaugeIndex = 0;
   private gaugeAnimation: {kind: number; started: number} | null = null;
-  private end = {x: 0, y: 0};
+  /** The latest message of a page of vertical text. */
+  private column: MessageLayout | null = null;
 
   constructor(
     readonly host: HimorogiHost,
@@ -129,14 +130,14 @@ export class MessageWindow {
     this.text.clear();
     this.ruby.clear();
     this.speaker.clear();
-    this.end = {x: 0, y: 0};
   }
 
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
     const {extraHanging, layout} = this.revision;
     if (this.style) {
       this.page.push(message);
-      return new MessageLayout(message, extraHanging, {x: this.pageX, top: layout.pageTop});
+      const page = {x: this.pageX, top: layout.pageTop};
+      return (this.column = new MessageLayout(message, extraHanging, page));
     }
     this.clearText();
     this.writeName(name);
@@ -152,7 +153,6 @@ export class MessageWindow {
         );
       else {
         this.text.add(glyph, 0);
-        this.end = {x: glyph.x, y: glyph.y + (glyph.vertical ? glyph.size : 0)};
       }
   }
   /** Shows a complete message, as behind a choice (0x10029E20). */
@@ -302,7 +302,8 @@ export class MessageWindow {
   drawWaitIcon(now: number): void {
     if (!this.pictures) return;
     const frame = Math.floor(now / WAIT_FRAME_MS) % WAIT_FRAMES;
-    const [x, y] = this.style === 1 ? [this.end.x - 3, this.end.y + 21] : [1060, 660];
+    const {style, column} = this;
+    const [x, y] = style === 1 && column ? [column.x - 3, column.y + 21] : [1060, 660];
     blit(this, this.pictures.wait, [x, y], 32, 32, 32 * frame, 0);
   }
 }

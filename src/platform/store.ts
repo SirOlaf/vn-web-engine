@@ -301,6 +301,8 @@ export class IndexedDbStore implements RecordStore {
         resolve();
       };
       tx.objectStore('records').put(value, key);
+      // Otherwise the commit waits for an event, which a page that is being left no longer gets.
+      tx.commit?.();
     });
   }
   /** Writes that have begun still finish, and their promises settle. */

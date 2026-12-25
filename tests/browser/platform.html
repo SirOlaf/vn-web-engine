@@ -92,16 +92,14 @@
       ])
         equal(await value(from, key), expected, `overlapping writes agree on ${key}`);
     // A failed put leaves the database and the caches as they were.
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (...args) {
-      const request = put.apply(this, args);
-      this.transaction.abort();
-      return request;
+    const {commit} = IDBTransaction.prototype;
+    IDBTransaction.prototype.commit = function () {
+      this.abort();
     };
     try {
       await rejects(() => store.put('a', Uint8Array.of(99)), /abort/i);
     } finally {
-      IDBObjectStore.prototype.put = put;
+      IDBTransaction.prototype.commit = commit;
     }
     for (const from of [store, other]) equal(await value(from, 'a'), [4]);
     // Other tabs learn of it.
@@ -116,6 +114,34 @@
     await rejects(() => last.get('last'), /closed/);
     await rejects(() => last.keys(), /closed/);
     equal(await value(store, 'last'), [8], 'a write outlives its store');
+    equal(await leave(ns), [7], 'a write outlives its page');
+  }
+  /** What a page stored that wrote while the browser went on to another one. */
+  async function leave(ns) {
+    const frame = document.createElement('iframe');
+    const ready = new Promise((resolve) => addEventListener('message', resolve, {once: true}));
+    frame.srcdoc = `<script type="module">
+      import {IndexedDbStore} from '${new URL('../../dist/platform/store.js', location)}';
+      const store = await IndexedDbStore.open(${JSON.stringify(ns)});
+      addEventListener('pagehide', () => {
+        store.put('left', Uint8Array.of(7));
+        store.close();
+      });
+      parent.postMessage('ready', '*');
+    <\/script>`;
+    document.body.append(frame);
+    await ready;
+    const left = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+    frame.src = 'about:blank';
+    frame.removeAttribute('srcdoc');
+    await left;
+    frame.remove();
+    const store = await IndexedDbStore.open(ns);
+    try {
+      return [...((await store.get('left')) ?? [])];
+    } finally {
+      store.close();
+    }
   }
   /** Runs a write; it has to settle, and the channel other tabs listen on has to report it. */
   async function announced(ns, write) {

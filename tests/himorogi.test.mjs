@@ -453,7 +453,7 @@ async function play(
       {setVolume() {}, ended: () => true, stop: () => log.push(`-${path}`)}
     ),
     playMovie: async (path) => (log.push(path), movie),
-    saveConfig: () => log.push('save'),
+    saveConfig: async () => void log.push('save'),
     diagnostic: (message) => log.push(message),
     quit: () => (quit = true),
     random: () => 0,
@@ -1287,7 +1287,7 @@ test('nothing is saved before the stored configuration has been read', async () 
   const host = {
     createTextLayer: () => ({}),
     display: {fullScreen: true, stretch: true},
-    saveConfig: (bytes) => saved.push(bytes),
+    saveConfig: async (bytes) => void saved.push(bytes),
   };
   // The player opens the game in full screen and leaves while its files are still loading.
   const game = new HimorogiGame(host, REVISION, new HimorogiConfig());
@@ -2344,6 +2344,8 @@ test('Control hurries lines without a number only when they were seen', async ()
     await run.until(() => run.game.snapshot().mode === 'message');
     let frames = 0;
     for (; run.game.snapshot().message === 1 && frames < 400; frames++) {
+      // As if the key repeated in every frame.
+      run.game.input.releaseControl();
       run.game.input.holdControl();
       await run.step(1);
     }
@@ -2985,6 +2987,7 @@ test('a save that is stored as the game ends is remembered', async () => {
   const run = await play(STORY);
   await run.until(() => modeOf(run) === 'message');
   let store;
+  run.config.rememberSave(15);
   run.host.writeSave = () => new Promise((resolve) => (store = resolve));
   await run.click(...at.quickSave);
   await run.until(() => Boolean(store), 3);
@@ -2993,4 +2996,322 @@ test('a save that is stored as the game ends is remembered', async () => {
   store();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(run.log, ['save']);
+});
+
+test('a text speed without a delay shows a character every frame, and on a page every other', async () => {
+  for (const [style, speed, frames] of [
+    [0, 90, 20],
+    [1, 90, 40],
+    [1, 100, 1],
+  ]) {
+    const config = new HimorogiConfig();
+    config.textSpeed = speed;
+    const script = [...op.window(style), ...op.showWindow(), ...numbered(1, 'あ'.repeat(20))];
+    const run = await play({'start.s': [...script, ...op.end()]}, {config});
+    await run.until(() => modeOf(run) === 'message');
+    const shown = () => run.layers.map(({text}) => text).join('').length;
+    let taken = 0;
+    for (; shown() < 20; taken++) await run.step(1);
+    assert.ok(Math.abs(taken - frames) <= 2, `${taken} frames for ${style} at ${speed}`);
+  }
+});
+
+test('a message that fills its last column leaves the next one empty', async () => {
+  const page = {x: 1200, top: 48};
+  const after = (text) => {
+    const layout = new MessageLayout(encodeCp932(text), '', page);
+    layout.rest();
+    return [layout.x, layout.y];
+  };
+  assert.deepEqual(after('あ'.repeat(22)), [1158, 48]);
+  // A character that hangs below the column ends the message there.
+  assert.deepEqual(after(`${'あ'.repeat(22)}。`), [1200, 48 + 23 * 24]);
+  assert.deepEqual(after('あ'.repeat(21)), [1200, 48 + 21 * 24]);
+
+  // The icon that waits for the player follows, and so does the next message.
+  const run = await play({
+    'start.s': [
+      ...[...op.window(1), ...op.showWindow(), ...op.message('あ'.repeat(22))],
+      ...[...op.message('い'), ...op.wait(60000)],
+    ],
+  });
+  const icons = [];
+  const {draw} = run.host.canvas;
+  run.host.canvas.draw = (image, ...rest) => {
+    if (image.path === 'system/click_wait.png') icons.push(rest.slice(0, 2));
+    draw(image, ...rest);
+  };
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.step(1);
+  const [x, y] = icons.at(-1);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  const text = run.layers.findLast(({width, text}) => width === 1280 && text);
+  assert.equal(text.last.x, text.first.x - 84);
+  assert.deepEqual([x, y], [text.first.x - 42 - 3, text.first.y + 21]);
+});
+
+test('an effect starts at full volume after the one before it was lowered', async () => {
+  const run = await play(
+    {
+      'start.s': [
+        ...[...op.wait(100), ...op.effect(1, 1, 'bell'), ...level(0xbd, 30, 100), ...op.wait(500)],
+        ...[...op.effect(1, 1, 'rain'), ...op.wait(60000)],
+      ],
+    },
+    {revision: SECOND},
+  );
+  run.config.effectVolume = 80;
+  const volumes = listen(run);
+  await run.step(90);
+  assert.deepEqual([volumes['se/bell.ogg'], volumes['se/rain.ogg']], [24, 80]);
+});
+
+test('the window does not skip lines without a number that were not seen', async () => {
+  const line = (name) => [...op.voice(name), ...op.history('ここ'), ...[0x54, 4, 0, 2]];
+  const script = {
+    'start.s': [
+      ...[...FIRST, ...op.window(2), ...line('eri0001'), ...line('eri0002')],
+      ...[...numbered(2, 'いい'), ...op.end()],
+    ],
+  };
+  for (const command of ['forward', 'skip'])
+    for (const seen of [false, true]) {
+      const config = new HimorogiConfig(null, FOURTH);
+      config.markRead(1);
+      if (seen) config.markRead(2);
+      const run = await play(script, {revision: FOURTH, config});
+      await run.until(() => modeOf(run) === 'message');
+      await run.click(500, 300);
+      await run.click(500, 300);
+      await run.until(() => modeOf(run) === 'click');
+      const {area} = FOURTH.layout.menu.buttons.find((button) => button.command === command);
+      await run.click((area[0] + area[2]) >> 1, (area[1] + area[3]) >> 1);
+      await run.step(20);
+      assert.equal(run.game.snapshot().message === 1, !seen, command);
+    }
+});
+
+test('a game starts although its quick save cannot be read', async () => {
+  const saves = {get: () => Promise.reject(new Error('Storage is closed'))};
+  const run = await play(STORY, {saves});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(...at.quickLoad);
+  await run.step(2);
+  assert.ok(run.log.includes('The save could not be loaded: Storage is closed'));
+});
+
+test('progress that could not be stored is stored later', async () => {
+  const run = await play(STORY);
+  await run.until(() => modeOf(run) === 'message');
+  const {saveConfig} = run.host;
+  run.host.saveConfig = () => Promise.reject(new Error('No space'));
+  run.config.markRead(1);
+  run.game.saveProgress();
+  await run.step(1);
+  assert.ok(run.log.includes('The settings and the progress could not be saved: No space'));
+  run.host.saveConfig = saveConfig;
+  run.log.length = 0;
+  run.game.saveProgress();
+  run.game.saveProgress();
+  assert.deepEqual(run.log, ['save']);
+});
+
+test('a fast-forward through something examined leaves the music alone', async () => {
+  const run = await play(
+    {...EXAMINED, 'start.s': [...music('one', 1), ...EXAMINED['start.s']]},
+    SEARCH,
+  );
+  for (const number of [1, 5, 6]) run.config.markRead(number);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'search');
+  await run.click(300, 200);
+  await run.until(() => run.game.snapshot().message === 6);
+  run.log.length = 0;
+  const {area} = FOURTH.layout.menu.buttons.find(({command}) => command === 'forward');
+  await run.click((area[0] + area[2]) >> 1, (area[1] + area[3]) >> 1);
+  await run.until(() => modeOf(run) === 'search');
+  assert.ok(!run.log.some((entry) => entry.includes('bgm/')), run.log.join());
+});
+
+test('nothing interrupts a choice once an option was taken', async () => {
+  const run = await play(QUESTIONS, {revision: SECOND});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'choice');
+  await run.step(2);
+  // Before, the buttons work.
+  await run.click(...summer.backlog);
+  assert.equal(run.screen(), 'backlog');
+  await run.step(100);
+  run.game.input.press('right');
+  await run.until(() => run.screen() === null);
+  await run.click(300, 220);
+  await run.click(...summer.backlog);
+  assert.equal(run.screen(), null);
+  run.game.input.press('right');
+  await run.step(1);
+  run.game.input.scroll(1);
+  await run.step(1);
+  assert.equal(run.screen(), null);
+  await run.until(() => modeOf(run) === 'message', 2);
+  assert.equal(run.game.variables[1], 1);
+});
+
+test('a wait of a script takes two frames more than its time', async () => {
+  const run = await play({'start.s': [...op.wait(990), ...op.set(3, 1), ...op.wait(60000)]});
+  await run.until(() => modeOf(run) === 'wait');
+  const frames = await run.until(() => run.game.variables[3] === 1);
+  // 990 ms are 55 frames, and the next record runs a frame later.
+  assert.equal(frames, 58);
+});
+
+test('a page of the gallery only shows its own pictures', async () => {
+  const pictures = Array.from({length: 12}, (_, i) => [`picture${i}.bmp`]);
+  const revision = {...REVISION, pictures};
+  const config = allCleared();
+  config.markPicture(100, 1); // Only the first picture of the second page was seen,
+  config.bytes[351] = 0; // and not that of the first.
+  const run = await openExtra(0, {revision, config});
+  const thumbnails = () =>
+    run.drawn.map(([name]) => name).filter((name) => /cg_thu/.test(name ?? ''));
+  assert.deepEqual(thumbnails(), []);
+  const {loadImage} = run.host;
+  const waiting = [];
+  run.host.loadImage = (path) =>
+    new Promise((resolve) => waiting.push(() => resolve(loadImage(path))));
+  const seen = new Set();
+  await run.click(1145, 609);
+  assert.ok(waiting.length > 0);
+  for (let i = 0; i < 5; i++) {
+    await run.step(1);
+    for (const name of thumbnails()) seen.add(name);
+  }
+  assert.deepEqual([...seen], []);
+  for (const finish of waiting) finish();
+  await run.step(3);
+  assert.ok(thumbnails().every((name) => name.includes('cg_thu_02')) && thumbnails().length);
+});
+
+test('a page of saves appears with its number once it has been read', async () => {
+  const run = await play(STORY);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(...at.load);
+  await run.until(() => run.screen() === 'load');
+  await run.step(100);
+  const numbers = [];
+  const {draw} = run.host.canvas;
+  run.host.canvas.draw = (image, ...rest) => {
+    if (image.path === 'system/file.png') numbers.push(rest.join());
+    draw(image, ...rest);
+  };
+  const shown = async () => {
+    numbers.length = 0;
+    await run.step(1);
+    return numbers.join(' ');
+  };
+  const before = await shown();
+  assert.ok(before);
+  const waiting = [];
+  run.host.readSave = () => new Promise((resolve) => waiting.push(() => resolve(null)));
+  await run.click(955 + 25, 590);
+  assert.equal(waiting.length, 10);
+  assert.equal(await shown(), before);
+  for (const finish of waiting) finish();
+  await run.step(1);
+  assert.notEqual(await shown(), before);
+});
+
+test('only the close button of the settings ends the voice of the message', async () => {
+  for (const closes of [false, true]) {
+    const run = await play(STORY);
+    await run.until(() => modeOf(run) === 'message');
+    const {playSound} = run.host;
+    run.host.playSound = (...sound) => ({...playSound(...sound), ended: () => false});
+    run.game.voice.say('suo001');
+    await run.click(...at.configuration);
+    await run.step(90);
+    if (closes) await run.click(1070, 660);
+    else {
+      run.game.input.press('right');
+      await run.step(2);
+    }
+    assert.equal(run.game.voice.playing, !closes);
+    await run.until(() => run.screen() === null);
+    assert.equal(run.game.voice.playing, !closes);
+  }
+});
+
+test('Control repeats while it is held, without further events', async () => {
+  const lines = Array.from({length: 40}, (_, i) => numbered(i + 1, 'ああ')).flat();
+  const config = new HimorogiConfig();
+  config.skipUnread = true;
+  const run = await play(
+    {'start.s': [...op.window(0), ...op.showWindow(), ...lines, ...op.wait(60000)]},
+    {config},
+  );
+  await run.until(() => modeOf(run) === 'message');
+  run.game.input.holdControl();
+  await run.step(20);
+  const first = run.game.snapshot().message;
+  assert.ok(first <= 2, `${first} at once`);
+  await run.step(100);
+  const later = run.game.snapshot().message;
+  assert.ok(later > first + 5, `${later} after ${first}`);
+  // The event may come again, as on Windows.
+  run.game.input.holdControl();
+  run.game.input.releaseControl();
+  await run.step(1);
+  const last = run.game.snapshot().message;
+  await run.step(60);
+  assert.ok(run.game.snapshot().message <= last + 1);
+});
+
+test('an archive whose index would not fit into it is refused at once', async () => {
+  const bytes = new Uint8Array([...ascii('IGA0'), ...new Array(12).fill(0), ...varint(1e9)]);
+  let read = 0;
+  const source = {
+    size: 5e8,
+    read: async (offset, length) => {
+      read += length;
+      const part = new Uint8Array(length);
+      if (!offset) part.set(bytes);
+      return part;
+    },
+  };
+  await assert.rejects(IgaArchive.open(source), /Invalid IGA index/);
+  assert.ok(read < 1e6, `${read} bytes read`);
+});
+
+test('the slot saved last is marked, but not the quick save', async () => {
+  const config = new HimorogiConfig();
+  config.rememberSave(15);
+  assert.deepEqual([config.lastSave, config.savePage], [15, 1]);
+  const run = await play(STORY, {config});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(...at.quickSave);
+  assert.deepEqual([config.lastSave, config.savePage], [-1, 0]);
+});
+
+test('Control hurries an unseen scene once the player allows skipping it', async () => {
+  const run = await play(
+    {'start.s': [...FIRST, ...UNNUMBERED, ...numbered(2, 'いい'), ...op.end()]},
+    {revision: SECOND},
+  );
+  run.config.markRead(1);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'wait');
+  run.game.input.holdControl();
+  await run.step(35);
+  assert.equal(modeOf(run), 'wait');
+  run.config.skipUnread = true;
+  await run.step(3);
+  assert.notEqual(modeOf(run), 'wait');
 });

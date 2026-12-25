@@ -1,5 +1,5 @@
 import {BinaryReader} from '../../core/binary.js';
-import {readsFreshBytes, SliceSource, type ByteSource} from '../../core/source.js';
+import {SliceSource, XorSource, type ByteSource} from '../../core/source.js';
 import {decodeCp932} from '../../text/cp932.js';
 
 export interface IgaEntry {
@@ -31,13 +31,16 @@ export function igaNameKey(name: string): string {
 /** An `IGA0` archive. See docs/himorogi-engine.md for the layout. */
 export class IgaArchive {
   private readonly byName = new Map<string, IgaEntry>();
+  /** What the bytes of an entry are combined with, from its beginning. */
+  private readonly key: Uint8Array;
 
   private constructor(
     private readonly source: ByteSource,
     readonly entries: readonly IgaEntry[],
     /** Script archives complement every byte in addition to the position key. */
-    private readonly complemented: boolean,
+    complemented: boolean,
   ) {
+    this.key = Uint8Array.from({length: 256}, (_, i) => (i + 2) ^ (complemented ? 0xff : 0));
     for (const entry of entries) this.byName.set(igaNameKey(entry.name), entry);
   }
 
@@ -67,53 +70,25 @@ export class IgaArchive {
 
   /** Random access to one decoded entry. */
   open(entry: IgaEntry): ByteSource {
-    return new IgaEntrySource(
-      new SliceSource(this.source, entry.offset, entry.size),
-      this.complemented,
-    );
+    return new XorSource(new SliceSource(this.source, entry.offset, entry.size), this.key);
   }
-}
-
-class IgaEntrySource implements ByteSource {
-  readonly size: number;
-  constructor(
-    private readonly source: ByteSource,
-    private readonly complemented: boolean,
-  ) {
-    this.size = source.size;
-  }
-  async read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-    const read = await this.source.read(offset, length, signal);
-    const bytes = readsFreshBytes(this.source) ? read : new Uint8Array(read);
-    decodeIga(bytes, offset, this.complemented);
-    return bytes;
-  }
-}
-
-/**
- * Removes the key from `bytes`, which start at `offset` of their entry, in place. The key
- * repeats every 256 bytes, so whole words are decoded at once. A fresh array starts at the
- * beginning of its buffer, where words are aligned.
- */
-function decodeIga(bytes: Uint8Array, offset: number, complemented: boolean): void {
-  const flip = complemented ? 0xff : 0;
-  const key = Uint8Array.from({length: 256}, (_, i) => ((offset + i + 2) & 0xff) ^ flip);
-  const keyWords = new Uint32Array(key.buffer);
-  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2);
-  for (let i = 0; i < words.length; i++) words[i]! ^= keyWords[i & 63]!;
-  for (let i = words.length * 4; i < bytes.length; i++) bytes[i]! ^= key[i & 0xff]!;
 }
 
 function parseIndex(bytes: Uint8Array, size: number): IgaEntry[] {
   const reader = new BinaryReader(bytes);
   reader.position = HEADER;
   const next = (): number => readInteger(reader);
-  const tableLength = next();
-  const tableEnd = reader.position + tableLength;
+  /** Where a part of the index ends, whose length comes first. */
+  const nextEnd = (): number => {
+    const length = next();
+    const end = reader.position + length;
+    if (end > size) throw new Error('Invalid IGA index');
+    return end;
+  };
+  const tableEnd = nextEnd();
   const table: {name: number; offset: number; size: number}[] = [];
   while (reader.position < tableEnd) table.push({name: next(), offset: next(), size: next()});
-  const nameLength = next();
-  const namesEnd = reader.position + nameLength;
+  const namesEnd = nextEnd();
   const names: number[] = [];
   while (reader.position < namesEnd) names.push(next());
   return table.map((entry, i) => {

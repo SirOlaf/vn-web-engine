@@ -62,6 +62,8 @@ import {MessageLayout} from './text-layout.js';
 
 /** Frames per second set by every launcher. Each frame executes one script record. */
 export const FRAME_RATE = 55;
+/** A wait of a script takes a frame before its time begins and one after it (0x10021FC0). */
+const WAIT_OVERHEAD = 2000 / FRAME_RATE;
 const GAUGE_VARIABLE = 100;
 /** Milliseconds between characters by `(100 - speed) / 10` (0x1006DD84). */
 const CHARACTER_DELAYS = [0, 0, 5, 10, 15, 20, 30, 50, 60, 80, 100];
@@ -209,10 +211,14 @@ export class HimorogiGame {
     if (config.fullScreen) host.display.setFullScreen(true);
     const [startup, quickSave] = await Promise.all([
       first === 'logos' ? loadStartup(this.context) : null,
-      host.readSave(saveFileName(QUICK_SLOT)),
+      // Loading a save that cannot be read tells the player why.
+      host.readSave(saveFileName(QUICK_SLOT)).then(
+        (bytes) => bytes !== null,
+        () => true,
+      ),
       this.window.load(),
     ]);
-    this.quickSaved = quickSave !== null;
+    this.quickSaved = quickSave;
     if (startup) this.screens.push(startup);
     else await this.startScenario();
   }
@@ -368,7 +374,10 @@ export class HimorogiGame {
     this.config.stretch = display.stretch;
     if (!this.config.changed) return;
     this.config.changed = false;
-    this.host.saveConfig(this.config.bytes);
+    this.host.saveConfig(this.config.bytes).catch((error: unknown) => {
+      this.config.changed = true;
+      this.tellFailure('The settings and the progress could not be saved', error);
+    });
   }
 
   /** A drag of a finger moves what is shown, instead of being the left button. */
@@ -407,11 +416,11 @@ export class HimorogiGame {
     return this.skipMode && this.maySkip;
   }
   private get maySkip(): boolean {
-    return this.config.skipUnread || this.config.isRead(this.message);
+    return this.config.skipUnread || (!this.unseen && this.config.isRead(this.message));
   }
   /** Control hurries along what the player may skip. */
   private get controlled(): boolean {
-    return this.input.control && !this.unseen;
+    return this.input.control && (!this.unseen || this.config.skipUnread);
   }
   /** Any click ends skip and auto mode; in a choice only the right button does. */
   private cancelModes(): void {
@@ -487,7 +496,7 @@ export class HimorogiGame {
         this.updateMessage(mode);
         return;
       case 'choice': {
-        if (mode.screen.ready) {
+        if (mode.screen.asks) {
           if (this.toggleInterface()) return;
           if (this.updateWindow()) return;
           if (input.wheel > 0) return this.openScreen('backlog');
@@ -539,6 +548,7 @@ export class HimorogiGame {
       if (this.updateWindow()) return;
       if (input.wheel > 0) return this.openScreen('backlog');
     }
+    if (!this.maySkip) this.skipMode = false;
     let done = input.left || this.controlled || input.wheel < 0 || this.skipMode;
     if (done) input.clear();
     else if (this.autoMode) done = this.autoAdvances(mode.since);
@@ -561,6 +571,7 @@ export class HimorogiGame {
     if (this.updateWindow()) return;
     if (input.wheel > 0) return this.openScreen('backlog');
     if (mode.phase !== 'shown') {
+      const delay = CHARACTER_DELAYS[Math.trunc((100 - config.textSpeed) / 10)] ?? 0;
       if (
         input.left ||
         this.controlSkips() ||
@@ -571,12 +582,12 @@ export class HimorogiGame {
         input.clear();
         this.window.write(mode.layout.rest());
       } else if (mode.phase === 'delay') {
-        const delay = CHARACTER_DELAYS[Math.trunc((100 - config.textSpeed) / 10)] ?? 0;
         if (this.now - mode.since >= delay) mode.phase = 'place';
         return;
       } else {
         this.window.write(mode.layout.next());
-        mode.phase = 'delay';
+        // A page of vertical text takes a frame for the delay even when there is none.
+        if (delay || this.window.windowStyle) mode.phase = 'delay';
       }
       mode.since = this.now;
       if (mode.layout.done) mode.phase = 'shown';
@@ -1118,7 +1129,8 @@ export class HimorogiGame {
         if (this.fastForward && !config.skipUnread && !config.isRead(this.message)) this.resume();
         return;
       case 0x0e:
-        if (!this.fastForward) this.mode = {kind: 'wait', until: this.now + a.u32(4)};
+        if (!this.fastForward)
+          this.mode = {kind: 'wait', until: this.now + a.u32(4) + WAIT_OVERHEAD};
         return;
       case 0x0f: {
         const name = decodeCp932(text);
@@ -1202,6 +1214,7 @@ export class HimorogiGame {
         const effect = this.effects[a.i8(2)]!;
         effect.name = decodeCp932(text);
         effect.loops = a.u8(3) === 1;
+        effect.level.set(100);
         if (this.fastForward) return;
         effect.play();
         if (record.opcode === 0x2d) effect.fadeIn(this.now, a.u32(4));
@@ -1283,6 +1296,8 @@ export class HimorogiGame {
         return this.forgetSearch();
       case 0x61:
         this.examined[a.u8(2)] = a.u8(3);
+        // What is examined only has messages, so there is nothing else to show (0x100230C0 of Hiver).
+        this.fastForward = false;
         return;
       case 0x83:
         if (!this.fastForward) this.mode = {kind: 'flash', flash: new Flash(a, this.now)};

@@ -140,8 +140,8 @@ export class SlotScreen extends PageScreen {
   }
 
   private async turnTo(page: number): Promise<void> {
-    this.page = page;
     this.slots = await readPage(this.context, page);
+    this.page = page;
   }
 
   protected interact(now: number): ScreenAction | null {

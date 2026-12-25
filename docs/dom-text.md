@@ -166,7 +166,8 @@ those the script wrote.
 
 Shift is left to dictionary extensions in DOM mode instead of hiding the message
 window, and Control does not start skipping while text is selected, so it can be
-used to copy. The mouse wheel and the right button over the text still reach the
+used to copy. A press on the canvas ends the selection, and so does other text in the
+place of what is selected. The mouse wheel and the right button over the text still reach the
 game; the right button opens the browser menu while text is selected.
 
 ## Himorogi
@@ -177,12 +178,14 @@ frame shows and what is drawn over them, so DOM mode needs nothing from the scen
 save slots. Lines that a scene shows as pictures have no characters.
 
 - A layer can hold several paragraphs. The lines of a message belong together until the script breaks one.
-  Copying therefore joins the lines of a message, but not two messages of a vertical page.
+  Copying therefore joins the lines of a message, but puts two messages of a vertical page on lines of their
+  own, and a name on another one than what is said.
 - A character keeps the share of its opacity that what covers it leaves, read from the pixels of the pictures
   above. Text below a page or a movie is gone. Text that a dialog covers or dims cannot be selected, so that the
   dialog gets every click.
 - A crossfade leaves text alone that is the same before and after it.
 - A click on text does nothing, except on a choice or a save slot (`game-text-button`), where it goes to the game
-  unless it selected something. The pointer over the text still lights up a choice.
+  unless it selected something. The pointer over the text still lights up a choice. A press on the canvas that ends
+  over text is not such a click.
 - With a custom style, the canvas draws no text layers. The pictures in saves keep the text.
 - Control does not skip while text is selected.

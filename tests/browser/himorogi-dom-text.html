@@ -104,25 +104,78 @@
 
     // Input. Only a click on a button passes, and none that selects.
     const send = (target, type, more) =>
-      target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, ...more}));
-    send(spans()[0], 'click');
+      target.dispatchEvent(
+        new PointerEvent(type, {bubbles: true, cancelable: true, pointerType: 'mouse', ...more}),
+      );
+    const tap = (target, more) => {
+      send(target, 'pointerdown', more);
+      send(target, 'pointerup', more);
+      send(target, 'click', more);
+      const taken = calls.filter((call) => call !== 'release');
+      calls.length = 0;
+      calls.push(...taken);
+    };
+    tap(spans()[0]);
     assert(!calls.length, 'A click on a message reached the game');
     send(spans()[1], 'pointermove', {clientX: 5});
-    send(spans()[1], 'click');
-    spans()[0].dispatchEvent(new WheelEvent('wheel', {bubbles: true, deltaY: -1}));
+    tap(spans()[1]);
+    spans()[0].dispatchEvent(new WheelEvent('wheel', {bubbles: true, deltaY: -100}));
     send(spans()[0], 'contextmenu');
     assert(calls.join() === 'move 5,move 0,click,up,cancel', `Input: ${calls}`);
     calls.length = 0;
     // A finger is where it taps, without having moved there.
-    send(spans()[1], 'click', {clientX: 9});
+    tap(spans()[1], {clientX: 9, pointerType: 'touch'});
     assert(calls.join() === 'move 9,click', `Tap: ${calls}`);
+    calls.length = 0;
+    // The press selects something. Pressing what is already selected is a click like any other.
     const selection = document.getSelection();
+    send(spans()[1], 'pointerdown');
     selection.selectAllChildren(spans()[1]);
     assert(layer.selected, 'No selection');
     send(spans()[1], 'click');
-    assert(calls.length === 2, 'Selecting text pressed the button');
-    layer.deselect();
+    assert(!calls.length, 'Selecting text pressed the button');
+    tap(spans()[1]);
+    assert(calls.join() === 'move 0,click', `Selected button: ${calls}`);
+    calls.length = 0;
+    // The menu stays with a selection, but not with one that asking for the menu made.
+    send(spans()[1], 'pointerdown', {button: 2});
+    send(spans()[1], 'contextmenu', {button: 2});
+    assert(!calls.length && layer.selected, 'No menu for a selection');
+    send(canvas.element, 'pointerdown');
     assert(!layer.selected, 'The selection stays');
+    send(spans()[1], 'pointerdown', {button: 2});
+    selection.selectAllChildren(spans()[1]);
+    send(spans()[1], 'contextmenu', {button: 2});
+    assert(calls.join() === 'cancel' && !layer.selected, 'The menu took the right button');
+    calls.length = 0;
+    // A press on the canvas that ends over text which has appeared is no click on it.
+    send(canvas.element, 'pointerdown');
+    send(spans()[1], 'click', {detail: 1});
+    assert(!calls.length, 'A press on the canvas chose something');
+    spans()[1].click();
+    assert(calls.join() === 'move 0,click', `Click without a press: ${calls}`);
+    calls.length = 0;
+
+    // Copying keeps texts apart that belong to different paragraphs, and joins their columns.
+    const copied = () => {
+      const event = new Event('copy', {bubbles: true, cancelable: true});
+      let text;
+      event.clipboardData = {setData: (_, value) => (text = value), getData: () => text ?? ''};
+      document.dispatchEvent(event);
+      return text;
+    };
+    selection.setBaseAndExtent(spans()[0].firstChild, 3, spans()[1].firstChild, 1);
+    assert(copied() === '文章です。あ\nは', `Copied: ${copied()}`);
+    selection.setBaseAndExtent(spans()[0].firstChild, 3, spans()[0].firstChild, 5);
+    assert(copied() === undefined, 'A part of a line needs no help');
+    // Another text takes the place of what is selected, also when it begins alike.
+    message.clear();
+    write(message, 'これも文章です。');
+    frame();
+    assert(!layer.selected, 'A selection outlasts its text');
+    message.clear();
+    write(message, 'これは文章です。あ');
+    frame();
 
     // Text with the focus gives it back to the canvas when it goes.
     spans()[0].focus();
@@ -202,6 +255,12 @@
     near(column.left - stage.left + column.width / 2, 606, 'First column');
     near(column.left - next.left, 21, 'Columns');
     near(column.top - stage.top, (48 + 21) / 2, 'Top of a column');
+    write(page, '月', {x: 1116, top: 48});
+    canvas.fill(0);
+    whole(page, 0, 0);
+    layer.update();
+    selection.setBaseAndExtent(spans()[0].firstChild, 0, spans()[1].firstChild, 1);
+    assert(copied() === `${'日'.repeat(24)}\n月`, `Copied columns: ${copied()}`);
     setDomTextStyle({enabled: false});
     canvas.fill(0);
     whole(page, 0, 0);

@@ -116,10 +116,11 @@ export class GraphicsScreen extends GalleryScreen {
       this.show(first + this.hovered, 0);
     } else if (this.hoveredPage >= 0) {
       context.play('sys_ok');
-      this.page = this.hoveredPage;
+      const page = this.hoveredPage;
       this.hovered = this.hoveredPage = -1;
       context.wait(
-        GraphicsScreen.loadThumbnails(context, this.page).then((thumbnails) => {
+        GraphicsScreen.loadThumbnails(context, page).then((thumbnails) => {
+          this.page = page;
           this.thumbnails = thumbnails;
         }),
       );
