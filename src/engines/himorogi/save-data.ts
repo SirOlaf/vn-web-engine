@@ -93,8 +93,10 @@ export interface ChoiceState {
   readonly script: string;
   readonly position: number;
   readonly background: string;
-  /** A colour of opcode 16 is shown instead of a picture. The colour itself is not saved. */
+  /** A colour of opcode 16 is shown instead of a picture. */
   readonly solid: boolean;
+  /** That colour. A save of most volumes does not hold it. */
+  readonly color?: number;
   readonly sprites: readonly SavedSprite[];
   readonly face: string;
   readonly message: Uint8Array;
@@ -103,16 +105,29 @@ export interface ChoiceState {
   readonly backlog: readonly BacklogLine[];
   readonly bgm: string;
   readonly effects: readonly [string, string];
+  /** Whether they loop. A save of most volumes does not hold it. */
+  readonly effectLoops?: readonly [boolean, boolean];
   /** Chapter title shown for the slot, set by opcode B8. */
   readonly chapter: number;
   readonly choice: number;
   readonly options: readonly SavedOption[];
 }
 
+/** The scene that opcode 5D lets the player examine. */
+export interface SearchState {
+  /** Number of the mask that divides the scene, or 0. */
+  readonly mask: number;
+  /** What the player examined last, from 0. */
+  readonly region: number;
+  /** A value for everything the player has examined, set by opcode 61. */
+  readonly examined: Uint8Array;
+}
+export const SEARCH_REGIONS = 20;
+
 /** Everything a save restores: a snapshot of the scenario, not a point to replay it from. */
 export interface ScenarioState extends ChoiceState {
   /** What the game waited for. Anything else resumes the script at its position. */
-  readonly mode: 'message' | 'choice' | 'script';
+  readonly mode: 'message' | 'choice' | 'click' | 'search' | 'script';
   readonly windowStyle: number;
   readonly windowShown: boolean;
   /** How many of the latest backlog lines are on the page of vertical text. */
@@ -122,6 +137,7 @@ export interface ScenarioState extends ChoiceState {
   readonly levels: readonly [bgm: number, effect: number];
   /** The choices taken so far, the latest last. */
   readonly history: readonly ChoiceState[];
+  readonly search?: SearchState;
 }
 export interface SaveState extends ScenarioState {
   readonly date: SaveDate;
@@ -141,9 +157,13 @@ const SPRITE_ARRAY = SPRITES * 4;
 const OPTIONS = 4,
   OPTION = 128,
   MESSAGE = 256,
-  BACKLOG = 256,
-  MODE_MESSAGE = 3,
-  MODE_CHOICE = 7;
+  BACKLOG = 256;
+/** The engine's modes that a save restores. */
+const MODES = {script: 2, message: 3, choice: 7, click: 18, search: 37} as const;
+/** How a block tells that a colour replaces the background, and which one. */
+const SOLID = 1,
+  SOLID_WHITE = 2;
+const WHITE = 0xffffff;
 
 /** Where a block keeps the state of a choice. */
 interface ChoiceOffsets {
@@ -164,6 +184,8 @@ interface ChoiceOffsets {
   readonly chapter: number;
   readonly bgm: number;
   readonly effects: number;
+  /** A byte for each effect channel. */
+  readonly effectLoops?: number;
   readonly optionText: number;
   readonly optionTarget: number;
   readonly choice: number;
@@ -212,6 +234,10 @@ export interface SaveLayout {
   };
   /** Percentages of both volumes, and whether the music loops. */
   readonly levels?: number;
+  /** A white background is told from a black one. */
+  readonly tellsWhite?: true;
+  /** The mask, the region, a flag nothing reads, and what was examined. */
+  readonly search?: number;
   /** The choices taken: their number, and arrays with an element for each of them. */
   readonly history?: {readonly count: number; readonly length: number; readonly at: ChoiceOffsets};
 }
@@ -285,10 +311,15 @@ class ChoiceBlock {
         .slice(0, layout.drawnArrays)
         .forEach((value, array) => data.setInt32(this.drawn(array, i), value, true));
     });
-    bytes[at.solid + index] = state.solid ? 1 : 0;
+    const white = layout.tellsWhite && Boolean(state.color);
+    bytes[at.solid + index] = state.solid ? (white ? SOLID_WHITE : SOLID) : 0;
     bytes[at.chapter + index] = state.chapter;
     this.text(at.bgm + index * size, state.bgm, size);
-    state.effects.forEach((name, i) => this.text(at.effects + (index * 2 + i) * size, name, size));
+    state.effects.forEach((name, i) => {
+      this.text(at.effects + (index * 2 + i) * size, name, size);
+      if (at.effectLoops !== undefined)
+        bytes[at.effectLoops + index * 2 + i] = state.effectLoops?.[i] ? 1 : 0;
+    });
     state.options.forEach((option, i) => {
       const slot = index * OPTIONS + i;
       this.text(at.optionText + slot * OPTION, option.text, OPTION);
@@ -302,12 +333,15 @@ class ChoiceBlock {
     const {at, index, layout, view} = this;
     const {name: size, place} = layout;
     const effect = (i: number): string => this.string(at.effects + (index * 2 + i) * size, size);
+    const loops = (i: number): boolean => view.u8(at.effectLoops! + index * 2 + i) === 1;
+    const solid = view.u8(at.solid + index);
     const options = Math.min(OPTIONS, view.u8(at.options + index));
     return {
       script: this.string(at.script + index * 128, 128),
       position: view.u32(at.position + index * 4),
       background: this.string(at.background + index * size, size),
-      solid: view.u8(at.solid + index) !== 0,
+      solid: solid !== 0,
+      ...(layout.tellsWhite && solid && {color: solid === SOLID_WHITE ? WHITE : 0}),
       sprites: Array.from({length: SPRITES}, (_, i) => {
         const slot = index * SPRITES + i;
         const drawn = (array: number): number => view.i32(this.drawn(array, i));
@@ -332,6 +366,7 @@ class ChoiceBlock {
       backlog,
       bgm: this.string(at.bgm + index * size, size),
       effects: [effect(0), effect(1)],
+      ...(at.effectLoops !== undefined && {effectLoops: [loops(0), loops(1)]}),
       chapter: view.u8(at.chapter + index),
       choice: view.u8(at.choice + index),
       options: Array.from({length: options}, (_, i) => {
@@ -402,10 +437,10 @@ export function encodeSave(
   bytes.set(bitmap);
   const block = bytes.subarray(bitmap.length);
   const view = byteDataView(block);
-  const {at, levels, history} = layout;
+  const {at, levels, history, search} = layout;
   const current = new ChoiceBlock(block, layout, at);
   current.write(state);
-  block[at.mode] = {message: MODE_MESSAGE, choice: MODE_CHOICE, script: 2}[state.mode];
+  block[at.mode] = MODES[state.mode];
   block[at.window] = state.windowStyle;
   view.setUint32(at.count, state.backlog.length, true);
   state.backlog.forEach((line, i) => {
@@ -422,6 +457,10 @@ export function encodeSave(
   if (levels !== undefined) {
     state.levels.forEach((level, i) => view.setUint32(levels + i * 4, level, true));
     block[levels + 8] = state.bgmLoops ? 1 : 0;
+  }
+  if (search !== undefined && state.search) {
+    const {mask, region, examined} = state.search;
+    block.set([mask, region, 0, ...examined], search);
   }
   if (history) {
     const taken = state.history.slice(-history.length);
@@ -468,11 +507,13 @@ export function decodeSave(
   const parts = split(bytes, layout);
   if (!parts) return null;
   const {thumbnail, block} = parts;
-  const {at, levels, history} = layout;
+  const {at, levels, history, search} = layout;
   const current = new ChoiceBlock(block, layout, at);
   const {view} = current;
   const count = Math.min(BACKLOG, view.u32(at.count));
-  const mode = view.u8(at.mode);
+  const mode = (Object.keys(MODES) as (keyof typeof MODES)[]).find(
+    (name) => MODES[name] === view.u8(at.mode),
+  );
   const date = (i: number): number => view.u16(at.date + i * 2);
   const backlog = Array.from({length: count}, (_, i) => ({
     text: current.raw(at.text + i * MESSAGE, MESSAGE),
@@ -483,7 +524,7 @@ export function decodeSave(
     thumbnail,
     state: {
       ...current.read(backlog),
-      mode: mode === MODE_MESSAGE ? 'message' : mode === MODE_CHOICE ? 'choice' : 'script',
+      mode: mode && (mode !== 'search' || search !== undefined) ? mode : 'script',
       windowStyle: view.u8(at.window),
       windowShown: view.u8(at.interface) !== 0,
       pageMessages: Math.min(count, view.u32(at.page)),
@@ -494,6 +535,13 @@ export function decodeSave(
             (lines, i) => new ChoiceBlock(block, layout, history.at, i, history.length).read(lines),
           )
         : [],
+      ...(search !== undefined && {
+        search: {
+          mask: view.u8(search),
+          region: view.u8(search + 1),
+          examined: block.slice(search + 3, search + 3 + SEARCH_REGIONS),
+        },
+      }),
       date: [date(0), date(1), date(2), date(3), date(4), date(5)],
     },
   };

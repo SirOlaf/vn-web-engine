@@ -1,4 +1,3 @@
-import {SHOWN_CHARACTERS} from '../../config.js';
 import type {HimorogiImage} from '../host.js';
 import type {HimorogiInput} from '../input.js';
 import {
@@ -58,14 +57,44 @@ const VOICES_BUTTON: Button = {area: [816, 261, 972, 281], source: [0, 60]},
 const BUTTONS = [VOICES_BUTTON, DEFAULTS_BUTTON, CLOSE_BUTTON];
 const VOICE_BUTTONS = [DEFAULTS_BUTTON, CLOSE_BUTTON];
 
-const VOICE_BARS = Array.from({length: SHOWN_CHARACTERS}, (_, i) =>
-  bar(339 * Math.floor(i / 5) + 477, 99 * (i % 5) + 161),
-);
-const SAMPLE_AREAS = Array.from({length: SHOWN_CHARACTERS}, (_, i): Rect => {
-  const x = 339 * Math.floor(i / 5) + 437,
-    y = 99 * (i % 5) + 90;
-  return [x, y, x + 30, y + 29];
-});
+/** A character on the page with the volumes. */
+interface Character {
+  /** Its number in the configuration; the last one stands for everyone else. */
+  readonly index: number;
+  readonly bar: Rect;
+  readonly sample: Rect;
+  /** The line that is heard. */
+  readonly line: string;
+}
+function characters({config, revision, host}: ScreenContext): Character[] {
+  const {hidden, layout, revealed, samples, voices} = revision;
+  const lines = (config.routeCleared && samples.cleared) || samples.first;
+  const place = (index: number, column: number, row: number): Character => {
+    const x = 339 * column,
+      y = 99 * row;
+    const line = lines[index]!;
+    return {
+      index,
+      bar: bar(x + 477, y + 161),
+      sample: [x + 437, y + 90, x + 467, y + 119],
+      line:
+        index === hidden?.character && config.flag(hidden.flag)
+          ? hidden.sample
+          : typeof line === 'string'
+            ? line
+            : line[Math.floor(host.random() * line.length)]!,
+    };
+  };
+  const others = voices.length;
+  if (layout.characters === 'columns')
+    return Array.from({length: others + 1}, (_, i) => place(i, Math.floor(i / 5), i % 5));
+  const named = revealed && !config.flag(revealed.flag) ? revealed.from : others;
+  return [
+    ...Array.from({length: named}, (_, i) => place(i, i % 2, i >> 1)),
+    // The last row has a single picture, on the right below ten characters.
+    place(others, named === others ? 1 : 0, named >> 1),
+  ];
+}
 
 /** The value of a bar under the pointer. */
 function pointed(input: HimorogiInput, [left]: Rect): number {
@@ -96,9 +125,11 @@ export class ConfigurationScreen extends PageScreen {
   }
 
   static async load(context: ScreenContext, overTitle: boolean): Promise<ConfigurationScreen> {
-    const {host, revision} = context;
+    const {config, host, revision} = context;
+    const {revealed} = revision;
+    const voiceBase = revealed && config.flag(revealed.flag) ? revealed.picture : 'voice_base.png';
     const [[base, parts, voices], hidden] = await Promise.all([
-      screenPictures(host, 'config_base.png', 'config_p.png', 'voice_base.png'),
+      screenPictures(host, 'config_base.png', 'config_p.png', voiceBase),
       revision.hidden ? screenPicture(host, revision.hidden.picture) : null,
     ]);
     return new ConfigurationScreen(context, base, {parts, voices, hidden}, overTitle);
@@ -217,39 +248,41 @@ function drawButton(
 /** The volumes of the characters (0x10007B70), above the settings. */
 class VoicePage extends PageScreen {
   readonly name = 'character-volumes';
-  private hoveredBar = -1;
-  private hoveredSample = -1;
+  private readonly characters: readonly Character[];
+  private hoveredBar: Character | null = null;
+  private hoveredSample: Character | null = null;
   private hoveredButton = -1;
   /** The character whose sample is playing. */
-  private sample = -1;
+  private sample: Character | null = null;
 
   constructor(
     context: ScreenContext,
     private readonly pictures: Pictures,
   ) {
     super(context, pictures.voices, 1000, 1000);
+    this.characters = characters(context);
   }
   get opacity(): number {
     return this.alpha;
   }
 
-  private volume(character: number): number {
-    return this.context.config.voiceVolume(character);
+  private volume({index}: Character): number {
+    return this.context.config.voiceVolume(index);
   }
 
   protected interact(): ScreenAction | null {
     const {context} = this;
     const {input, config} = context;
-    if (this.sample >= 0 && context.voice.ended()) {
+    if (this.sample && context.voice.ended()) {
       context.voice.stop();
-      this.sample = -1;
+      this.sample = null;
     }
     this.hoveredButton = VOICE_BUTTONS.findIndex(({area}) => input.inside(area));
-    this.hoveredBar = hoveredArea(input, VOICE_BARS);
-    this.hoveredSample = hoveredArea(input, SAMPLE_AREAS);
-    if (this.hoveredBar >= 0) {
+    this.hoveredBar = this.characters.find((character) => input.inside(character.bar)) ?? null;
+    this.hoveredSample = this.characters.find(({sample}) => input.inside(sample)) ?? null;
+    if (this.hoveredBar) {
       if (input.left) {
-        config.setCharacterVolume(this.hoveredBar, pointed(input, VOICE_BARS[this.hoveredBar]!));
+        config.setCharacterVolume(this.hoveredBar.index, pointed(input, this.hoveredBar.bar));
         if (this.sample === this.hoveredBar) context.voice.setVolume(this.volume(this.sample));
       }
     } else if (input.left) {
@@ -257,24 +290,18 @@ class VoicePage extends PageScreen {
       const button = VOICE_BUTTONS[this.hoveredButton];
       if (button === DEFAULTS_BUTTON) {
         context.play('sys_default');
-        config.resetCharacterVolumes();
-        if (this.sample >= 0) context.voice.setVolume(this.volume(this.sample));
+        config.resetCharacterVolumes(context.revision.voices.length + 1);
+        if (this.sample) context.voice.setVolume(this.volume(this.sample));
       } else if (button === CLOSE_BUTTON) this.close('sys_ok');
-      if (this.hoveredSample >= 0) this.playSample(this.hoveredSample);
+      if (this.hoveredSample) {
+        this.sample = this.hoveredSample;
+        context.voice.play(this.sample.line, this.volume(this.sample));
+      }
     }
     if (!input.right) return null;
     input.clear();
     this.hoveredButton = VOICE_BUTTONS.indexOf(CLOSE_BUTTON);
     return this.close('sys_cancel');
-  }
-  private playSample(character: number): void {
-    const {context} = this;
-    const {config, revision} = context;
-    const {samples, hidden} = revision;
-    this.sample = character;
-    const revealed = character === hidden?.character && config.flag(hidden.flag);
-    const lines = (config.routeCleared && samples.cleared) || samples.first;
-    context.voice.play(revealed ? hidden.sample : lines[character]!, this.volume(character));
   }
   private close(sound: string): null {
     this.context.play(sound);
@@ -289,24 +316,17 @@ class VoicePage extends PageScreen {
   protected drawContents(): void {
     const {context, alpha, pictures} = this;
     const {parts} = pictures;
-    VOICE_BARS.forEach((area, i) =>
-      drawBar(
-        context,
-        parts,
-        area,
-        context.config.characterVolume(i),
-        i === this.hoveredBar,
-        alpha,
-      ),
-    );
+    for (const character of this.characters) {
+      const volume = context.config.characterVolume(character.index);
+      drawBar(context, parts, character.bar, volume, character === this.hoveredBar, alpha);
+    }
     const {hidden} = context.revision;
     if (hidden && pictures.hidden) {
-      const [x, y] = VOICE_BARS[hidden.character]!;
+      const [x, y] = this.characters[hidden.character]!.bar;
       const name = context.config.flag(hidden.flag) ? 34 : 0;
       blit(context, pictures.hidden, [x - 45, y - 40], 140, 34, 0, name, alpha);
     }
-    if (this.hoveredSample >= 0)
-      blit(context, parts, SAMPLE_AREAS[this.hoveredSample]!, 30, 29, 130, 30, alpha);
+    if (this.hoveredSample) blit(context, parts, this.hoveredSample.sample, 30, 29, 130, 30, alpha);
     const button = VOICE_BUTTONS[this.hoveredButton];
     if (!button || this.fading) return;
     drawButton(context, parts, button, this.flashing ? this.flashAlpha : null);

@@ -1,4 +1,4 @@
-import type {SaveState} from '../../save-data.js';
+import type {ScenarioState, SaveState} from '../../save-data.js';
 import type {HimorogiImage} from '../host.js';
 import {Notice, QUICK_LOADING} from '../notice.js';
 import {ANSWERS, drawAnswer, drawQuestion} from './confirm.js';
@@ -12,6 +12,34 @@ import {
 } from './screen.js';
 
 const LOAD_CROSSFADE = 500;
+const BLACK = 1000;
+
+/** Black comes over the screen, and goes from the scene that was loaded (0x10030850 of Hiver). */
+export class LoadBehindBlack implements Screen {
+  readonly name = 'load-behind-black';
+  /** The scene of the save is there. */
+  private loaded = false;
+  private stage: Stage;
+
+  constructor(
+    private readonly context: ScreenContext,
+    private readonly state: ScenarioState,
+  ) {
+    this.stage = new Stage(context, BLACK);
+  }
+
+  update(now: number): ScreenAction | null {
+    if (!this.stage.update(now)) return null;
+    if (this.loaded) return {kind: 'close'};
+    this.loaded = true;
+    this.stage = new Stage(this.context, BLACK);
+    return {kind: 'restore', state: this.state, immediate: true};
+  }
+  draw(): void {
+    const {alpha} = this.stage;
+    this.context.host.canvas.fill(0, this.loaded ? 255 - alpha : alpha);
+  }
+}
 
 /** Asks before the quick save is loaded (0x1002AEA0). */
 export class QuickLoadPrompt implements Screen {
@@ -83,8 +111,13 @@ export class QuickLoadNotice implements Screen {
   update(now: number): ScreenAction | null {
     this.notice.update(now);
     if (this.notice.shown) return null;
-    this.context.input.clear();
-    return {kind: 'restore', state: this.state, crossfade: LOAD_CROSSFADE};
+    const {context} = this;
+    context.input.clear();
+    return {
+      kind: 'restore',
+      state: this.state,
+      crossfade: context.revision.layout.loadsBehindBlack ? undefined : LOAD_CROSSFADE,
+    };
   }
   draw(): void {
     this.notice.draw(this.context.host.canvas, this.parts);

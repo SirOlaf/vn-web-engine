@@ -14,6 +14,7 @@ import {
 import {HimorogiGame} from '../dist/engines/himorogi/runtime/game.js';
 import {AUTOMNE} from '../dist/engines/himorogi/volumes/automne.js';
 import {ETE} from '../dist/engines/himorogi/volumes/ete.js';
+import {HIVER} from '../dist/engines/himorogi/volumes/hiver.js';
 import {PRINTEMPS} from '../dist/engines/himorogi/volumes/printemps.js';
 import {ScriptSound} from '../dist/engines/himorogi/runtime/sound.js';
 import {MessageLayout} from '../dist/engines/himorogi/runtime/text-layout.js';
@@ -245,7 +246,13 @@ test('the configuration keeps the native layout and defaults', () => {
 /** Names of files that every volume has under its own. */
 const NAMES = {
   pictures: [['bg.bmp']],
-  startup: {first: ['logo1.bmp', 'logo2.bmp'], cleared: ['logo3.bmp'], crossfade: 3000},
+  openings: [
+    {
+      startup: {pictures: ['logo1.bmp', 'logo2.bmp'], crossfade: 3000, ends: 'black'},
+      music: 'bgm14',
+    },
+    {startup: {pictures: ['logo3.bmp'], crossfade: 5000, ends: 'white'}, music: 'bgm15'},
+  ],
   tracks: ['bgm01', 'bgm14', 'bgm15'],
   comments: Array.from({length: 8}, (_, i) => `comment${i}`),
 };
@@ -260,11 +267,39 @@ const REVISION = {
 const SECOND = {
   ...ETE,
   ...NAMES,
-  titleMusic: REVISION.titleMusic,
   samples: {first: samples('sample'), cleared: samples('later')},
 };
 /** A volume that loads the quick save without asking, and whose comics speak. */
-const THIRD = {...AUTOMNE, ...NAMES, titleMusic: REVISION.titleMusic, samples: SECOND.samples};
+const THIRD = {...AUTOMNE, ...NAMES, samples: SECOND.samples};
+/** A volume that is finished in two ways, shows a sequence of pictures, and has more pages. */
+const FOURTH = {
+  ...HIVER,
+  ...NAMES,
+  openings: [
+    NAMES.openings[0],
+    {
+      startup: {
+        pages: [
+          {picture: 'one.bmp', appear: 1000, hold: 500},
+          {picture: 'two.bmp', appear: 500, voice: 'spoken'},
+        ],
+        overlays: [{picture: 'over.png', hold: 300}],
+        end: 1000,
+      },
+      music: 'bgm15',
+    },
+    {
+      startup: {pages: [{picture: 'three.bmp', appear: 1, hold: 1}], overlays: [], end: 1},
+      music: 'last',
+    },
+  ],
+  samples: {first: [...samples('sample'), ['others']]},
+  comments: Array.from({length: 9}, (_, i) => `comment${i}`),
+};
+
+/** Opacity of the white that covers the last frame. */
+const whiteOf = (run) =>
+  run.drawn.findLast(([name, color]) => name === 'fill' && color === 0xffffff)?.[2] ?? 0;
 
 /** The volume at which every sound plays. */
 const listen = (run) => {
@@ -287,16 +322,18 @@ async function play(
   scripts,
   {
     movie = true,
-    config = new HimorogiConfig(),
+    revision = REVISION,
+    config = new HimorogiConfig(null, revision),
     saves = new Map(),
     opening = false,
-    revision = REVISION,
+    files = {},
   } = {},
 ) {
   const log = [],
     drawn = [],
     layers = [];
-  let quit = false;
+  let quit = false,
+    pointer = true;
   const layer = (width, height) => {
     const made = {
       width,
@@ -320,6 +357,7 @@ async function play(
       drawCaptured: (alpha) => drawn.push(['captured', alpha]),
       thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4).fill(7),
     },
+    cursor: {setVisible: (shown) => (pointer = shown)},
     display: {
       fullScreen: false,
       setFullScreen: (on) => void (host.display.fullScreen = on),
@@ -333,6 +371,7 @@ async function play(
     notice: (message) => log.push(message),
     loadImage: async (path) => (log.push(path), {path, width: 1280, height: 720}),
     prefetchImage() {},
+    readFile: async (path) => files[path] ?? null,
     readScript: async (name) => (scripts[name] ? new Uint8Array(scripts[name]) : null),
     createTextLayer: layer,
     playSound: (path, loop) => (
@@ -385,6 +424,7 @@ async function play(
     /** The scenario gave way to the logos or the title. */
     ended: () => screen() === 'startup' || screen() === 'title',
     quit: () => quit,
+    pointer: () => pointer,
   };
 }
 
@@ -442,6 +482,15 @@ test('a choice jumps to its option and remembers it', async () => {
   assert.deepEqual([run.game.variables[1], run.game.variables[2]], [0, 20]);
   assert.ok(run.config.isChosen(2, 1));
   assert.ok(!run.config.isChosen(2, 0));
+
+  // The option flashes before, unless effects are skipped.
+  const config = new HimorogiConfig();
+  config.skipEffects = true;
+  const quick = await play({'start.s': script}, {config});
+  await quick.step(6);
+  await quick.click(300, 300);
+  await quick.step(4);
+  assert.equal(quick.game.snapshot().mode, 'wait');
 });
 
 test('fast-forwarding stops at an unread message', async () => {
@@ -487,8 +536,8 @@ test('an unseen opening ends fast-forwarding even when movies are disabled', asy
 });
 
 test('unsupported opcodes stop the game with their location', async () => {
-  const run = await play({'start.s': [0x5e, 4, 0, 0]});
-  await assert.rejects(run.step(1), /Opcode 5e at start\.s:0/);
+  const run = await play({'start.s': [0x5c, 4, 0, 0]});
+  await assert.rejects(run.step(1), /Opcode 5c at start\.s:0/);
 });
 
 /** The opacity a picture was drawn with in the last frame, or undefined. */
@@ -1288,19 +1337,27 @@ function allCleared() {
   config.markPicture(0, 1);
   return config;
 }
-/** Opens a page of the extras. `extras` is where the title offers them. */
+/** Opens a page of the extras (or settings when `index` is null). `extras` is where the title offers it. */
 async function openExtra(
   index,
   {scripts = STORY, config = allCleared(), revision, extras = at.titleItem(3)} = {},
 ) {
   const run = await play(scripts, {config, opening: true, revision});
-  await run.until(() => run.screen() === 'title', 15);
-  for (let i = 0; i < 3; i++) await run.click(100, 100);
-  await run.click(...extras);
-  await run.until(() => run.screen() === 'extras');
-  await run.step(60);
-  await run.click(...at.extra(index));
+  await run.until(() => {
+    run.game.input.press('left');
+    return run.screen() === 'title';
+  }, 15);
+  run.game.input.clear();
+  for (let i = 0; i < 4; i++) await run.click(100, 100);
   await run.step(90);
+  await run.click(...extras);
+  await run.until(() => ['extras', 'configuration'].includes(run.screen()));
+  await run.step(100);
+  if (index === null) return run;
+  const [left, top] = (revision ?? REVISION).layout.extras.pages[index].at;
+  await run.click(left + 50, top + 50);
+  await run.until(() => run.screen() !== 'extras');
+  await run.step(100);
   return run;
 }
 
@@ -1500,6 +1557,7 @@ const summer = {
   forward: [840, 709],
   rewind: [887, 709],
   extras: [1150, 430],
+  configuration: [1150, 340],
 };
 /** Two questions, each of which records its answer. */
 const QUESTIONS = (() => {
@@ -1725,10 +1783,10 @@ test('a finished volume offers its epilogue', async () => {
     [SECOND.epilogue.script]: op.message('ああ'),
   };
   config.recordCompletion(SECOND);
-  assert.equal(config.hasFinished(SECOND), false);
+  assert.equal(config.completion(SECOND), 0);
   const run = await play(finish, {config, revision: SECOND});
   await run.until(() => run.screen() !== null);
-  assert.ok(config.hasFinished(SECOND));
+  assert.equal(config.completion(SECOND), 1);
   await run.until(() => run.screen() === 'title');
   for (let i = 0; i < 3; i++) await run.click(100, 100);
   await run.click(1150, 610);
@@ -2087,12 +2145,12 @@ test('voices play with the volume of their character, and all others share the l
 });
 
 test('effects play again after a fast-forward and after loading', async () => {
-  // The first channel plays only its loops again. Loading leaves out what does not loop.
-  for (const [channel, loop, passed, loaded] of [
-    [0, 1, ['+se/rain.ogg loop'], ['+se/rain.ogg loop']],
-    [0, 0, [], []],
-    [1, 1, ['+se/rain.ogg loop'], ['+se/rain.ogg loop']],
-    [1, 0, ['+se/rain.ogg'], []],
+  // Only loops do.
+  for (const [channel, loop, expected] of [
+    [0, 1, ['+se/rain.ogg loop']],
+    [0, 0, []],
+    [1, 1, ['+se/rain.ogg loop']],
+    [1, 0, []],
   ]) {
     const script = {
       'start.s': [
@@ -2109,13 +2167,13 @@ test('effects play again after a fast-forward and after loading', async () => {
     await run.until(() => run.game.snapshot().mode === 'message');
     await run.click(...summer.forward);
     await run.until(() => run.game.snapshot().message === 2);
-    assert.deepEqual(heard(run), passed);
+    assert.deepEqual(heard(run), expected);
     await run.step(5);
     await run.click(...at.quickSave);
     const again = await play(script, {saves: run.saves, revision: SECOND});
     await again.until(() => again.game.snapshot().mode === 'message');
     await again.quickLoad();
-    assert.deepEqual(heard(again), loaded);
+    assert.deepEqual(heard(again), expected);
   }
 });
 
@@ -2262,4 +2320,603 @@ test('wide ruby at the start of a line lies inside its layer', async () => {
   await run.step(60);
   const ruby = run.layers.find((layer) => layer.text === 'ながい');
   assert.ok(ruby.first.x >= 0);
+});
+
+/** Opcodes 5E, 5D, 60, 61 and 8B: a scene the player examines. */
+const search = {
+  clear: () => [0x5e, 4, 0, 0],
+  begin: (mask) => [0x5d, 4, mask, 0],
+  targets: (...places) => [
+    ...[0x60, 84, 0, 0],
+    ...Array.from({length: 20}, (_, i) => places[i] ?? 0).flatMap(u32),
+  ],
+  seen: (index, value, target) => [0x5f, 8, index, value, ...u32(target)],
+  see: (index, value) => [0x61, 4, index, value],
+  resume: () => [0x8b, 4, 0, 0],
+};
+const lastMask = (() => {
+  // The second thing is a square around (300, 200).
+  const mask = new Uint8Array(1280 * 720);
+  for (let y = 180; y < 220; y++) mask.fill(2, 1280 * y + 280, 1280 * y + 320);
+  return mask;
+})();
+const EXAMINED = (() => {
+  const first = numbered(5, 'ひとつ');
+  const table = 84;
+  const second = table + first.length + 4;
+  const again = second + 8 + numbered(6, 'ふたつ').length + 4 + 4;
+  return {
+    'start.s': [...FIRST, ...search.clear(), ...search.begin(1), ...op.end()],
+    [HIVER.investigations[1]]: [
+      ...[...search.targets(table, second), ...first, ...search.resume()],
+      ...[...search.seen(1, 1, again), ...numbered(6, 'ふたつ'), ...search.see(1, 1)],
+      ...[...search.resume(), ...numbered(7, 'また'), ...search.resume()],
+    ],
+  };
+})();
+const SEARCH = {revision: FOURTH, files: {'system/search01mask.msk': lastMask}};
+const modeOf = (run) => run.game.snapshot().mode;
+
+test('the player examines a scene, and what was examined is remembered and saved', async () => {
+  const run = await play(EXAMINED, SEARCH);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'search');
+  // The pointer has a picture over the scene, and is itself over the buttons.
+  run.game.input.move(600, 300);
+  await run.step(1);
+  assert.equal(run.pointer(), false);
+  assert.equal(alphaOf(run, 'system/search_p.png'), 255);
+  run.game.input.move(600, 710);
+  await run.step(1);
+  assert.equal(run.pointer(), true);
+  // Nothing is there.
+  await run.click(600, 300);
+  assert.equal(modeOf(run), 'search');
+  await run.click(300, 200);
+  await run.until(() => run.game.snapshot().message === 6);
+  assert.equal(run.pointer(), true);
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'search');
+  await run.click(...at.quickSave);
+  await run.until(() => run.saves.size > 0);
+
+  const again = await play(
+    {...EXAMINED, 'start.s': STORY['start.s']},
+    {...SEARCH, saves: run.saves},
+  );
+  await again.until(() => modeOf(again) === 'message');
+  await again.click(...at.quickLoad);
+  await again.until(() => modeOf(again) === 'search' && again.screen() === null);
+  await again.click(300, 200);
+  await again.until(() => again.game.snapshot().message === 7);
+  // The final 0x8b ends the script: saving and restoring at position === script.length still works.
+  await again.click(500, 300);
+  await again.click(500, 300);
+  await again.until(() => modeOf(again) === 'search');
+  await again.click(...at.quickSave);
+  await again.until(() => again.saves.size > 0);
+  const third = await play(
+    {...EXAMINED, 'start.s': STORY['start.s']},
+    {...SEARCH, saves: new Map(again.saves)},
+  );
+  await third.until(() => modeOf(third) === 'message');
+  await third.click(...at.quickLoad);
+  await third.until(() => modeOf(third) === 'search' && third.screen() === null);
+});
+
+test('a fast-forward shows the scene before the player examines it', async () => {
+  const run = await play(
+    {
+      ...EXAMINED,
+      'start.s': [
+        ...[...FIRST, ...op.background('bg.bmp'), ...op.scene(1), ...numbered(2, 'いい')],
+        ...[...search.begin(1), ...op.end()],
+      ],
+    },
+    SEARCH,
+  );
+  for (const number of [1, 2]) run.config.markRead(number);
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(...summer.forward);
+  await run.until(() => modeOf(run) === 'search');
+  await run.step(1);
+  assert.equal(alphaOf(run, 'bgimage/bg.bmp'), 255);
+});
+
+test('a save of the fourth volume keeps its loops, the white background and what was examined', () => {
+  const run = (state) => encodeSave(state, new Uint8ClampedArray(142 * 80 * 4), HIVER.save);
+  const place = {x: 0, y: 0, width: 0, height: 0};
+  const still = {
+    ...{active: false, prepared: false, endless: false, repeat: 0, angle: 0, easing: 0},
+    ...{duration: 0, from: {...place, alpha: 0}, to: {...place, alpha: 0}},
+  };
+  const choice = {
+    ...{script: '04a.s', position: 40, background: '', solid: true, color: 0xffffff, face: ''},
+    sprites: Array.from({length: 10}, () => ({
+      ...{name: '', x: 0, y: 0, scale: 0, drawn: place, picture: {width: 0, height: 0}},
+      movement: null,
+    })),
+    ...{message: encodeCp932('どう'), speaker: new Uint8Array(), variables: new Int32Array(256)},
+    ...{backlog: [], bgm: '', effects: ['', 'rain'], effectLoops: [false, true]},
+    ...{chapter: 1, choice: 0, options: []},
+  };
+  const examined = Uint8Array.from({length: 20}, (_, i) => i);
+  const state = {
+    ...choice,
+    sprites: choice.sprites.map((sprite) => ({...sprite, movement: still})),
+    ...{mode: 'search', windowStyle: 0, windowShown: false, pageMessages: 0, bgmLoops: true},
+    ...{levels: [100, 40], date: [2025, 1, 2, 3, 4, 5]},
+    history: [choice, {...choice, color: 0, position: 77}],
+    search: {mask: 1, region: 3, examined},
+  };
+  const bytes = run(state);
+  assert.equal(bytes.length, 45494 + 486468);
+  assert.deepEqual(decodeSave(bytes, HIVER.save).state, state);
+  // Places 0x1001A120 of the fourth volume writes.
+  const block = new ByteView(bytes.subarray(45494), {littleEndian: true});
+  assert.deepEqual([block.u8(4), block.u8(0x3116e), block.u8(0x312f2)], [37, 2, 1]);
+  assert.deepEqual([block.u8(0x312f3), block.u8(0x312f4), block.u8(0x312f6 + 19)], [1, 3, 19]);
+  assert.deepEqual([block.u32(0x31530), block.u8(0x31535), block.u32(0x3153c)], [40, 2, 77]);
+  assert.deepEqual([block.u8(0x5b638), block.u8(0x5b639), block.u8(0x70b7b)], [2, 1, 1]);
+  assert.equal(block.u16(0x76c38), 2025);
+  assert.equal(decodeSave(run({...state, mode: 'click'}), HIVER.save).state.mode, 'click');
+});
+
+test('some waits let the player use the window, and a save returns to them', async () => {
+  const wait = (kind) => ({
+    'start.s': [...FIRST, ...op.window(2), ...[0x54, 4, 0, kind], ...numbered(2, 'いい')],
+  });
+  const reachWait = async (kind) => {
+    const run = await play(wait(kind), {revision: FOURTH});
+    await run.until(() => modeOf(run) === 'message');
+    await run.click(500, 300);
+    await run.click(500, 300);
+    await run.until(() => modeOf(run) === 'click');
+    return run;
+  };
+  // Kind 1: a click on a button is one like any other.
+  const plain = await reachWait(1);
+  await plain.click(...at.quickSave);
+  assert.equal(plain.saves.size, 0);
+  assert.equal(plain.game.snapshot().message, 2);
+
+  // Kind 2: this style of the window cannot be hidden.
+  const first = await reachWait(2);
+  await first.click(570, 709);
+  await first.until(() => first.game.snapshot().message === 2);
+
+  const second = await reachWait(2);
+  await second.click(...at.quickSave);
+  assert.equal(modeOf(second), 'click');
+  const again = await play(wait(2), {revision: FOURTH, saves: second.saves});
+  await again.until(() => modeOf(again) === 'message');
+  await again.click(...at.quickLoad);
+  await again.until(() => modeOf(again) === 'click' && again.screen() === null);
+  assert.equal(again.game.snapshot().message, 1);
+});
+
+test('a colour flashes over the scene, unless the player skips', async () => {
+  const script = {'start.s': [...FIRST, ...[0x83, 8, 0, 2, ...u32(400)], ...numbered(2, 'いい')]};
+  const run = await play(script, {revision: FOURTH});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => modeOf(run) === 'flash');
+  const alphas = [];
+  while (modeOf(run) === 'flash') {
+    await run.step(1);
+    const [, color, alpha] = run.drawn.findLast(([name]) => name === 'fill');
+    assert.ok(color === 0xffffff || modeOf(run) !== 'flash');
+    alphas.push(alpha);
+  }
+  // Two flashes, each of which comes and goes in 400 ms.
+  assert.equal(alphas.filter((alpha, i) => alpha === 255 && alphas[i + 1] < 255).length, 2);
+  assert.ok(alphas.length > 80 && alphas.length < 100, `${alphas.length}`);
+  const config = new HimorogiConfig(null, FOURTH);
+  config.markRead(1);
+  const passed = await play(script, {revision: FOURTH, config});
+  await passed.until(() => modeOf(passed) === 'message');
+  await passed.click(...summer.forward);
+  await passed.until(() => passed.game.snapshot().message === 2, 0.2);
+  // The setting that skips effects leaves flashes alone; the switch against shaking does not.
+  for (const [setting, flashes] of [
+    [208, true],
+    [209, false],
+  ]) {
+    const set = new HimorogiConfig(null, FOURTH);
+    set.bytes[setting] = 1;
+    const shown = await play(
+      {'start.s': [0x83, 8, 0, 2, ...u32(400), ...FIRST]},
+      {revision: FOURTH, config: set},
+    );
+    const frames = await shown.until(() => modeOf(shown) === 'message');
+    assert.equal(frames > 80, flashes, `${setting}: ${frames}`);
+  }
+});
+
+test('in a choice the modes are switched and survive screens where a volume allows it', async () => {
+  for (const [revision, full] of [
+    [THIRD, false],
+    [FOURTH, true],
+  ]) {
+    const run = await play(QUESTIONS, {revision});
+    await answer(run, 0);
+    await run.step(10);
+    await run.click(500, 300);
+    await run.until(() => modeOf(run) === 'choice');
+    await run.step(2);
+    const lit = () => run.drawn.filter(([name]) => name === 'system/window_menu.png').length;
+    const plain = lit();
+    // The pointer is not on a button when the lit ones are counted.
+    const press = async (point) => {
+      await run.click(...point);
+      run.game.input.move(100, 600);
+      await run.step(2);
+    };
+    await press(summer.auto);
+    assert.equal(lit(), plain + 1);
+    await press(at.configuration);
+    await run.until(() => run.screen() === 'configuration');
+    await run.step(90);
+    await press([1070, 666]);
+    await run.until(() => run.screen() === null);
+    await run.step(1);
+    assert.equal(lit(), full ? plain + 1 : plain);
+    if (full) {
+      await press(summer.auto);
+      assert.equal(lit(), plain);
+    }
+    // Space hides the window.
+    run.game.pressSpace();
+    await run.step(2);
+    assert.equal(lit(), full ? 0 : plain);
+  }
+});
+
+test('the configuration of the fourth volume has room for a sequence that was watched', () => {
+  const config = new HimorogiConfig(null, HIVER);
+  config.markRead(3);
+  config.setCleared(4);
+  config.markMovieSeen(4);
+  config.setFlag(0, 1);
+  // 0x1001F960 and 0x10021A30 of Hiver: only what is between the settings and the saves moved.
+  assert.deepEqual(
+    [2659, 336, 68196, 68264].map((at) => config.bytes[at]),
+    [1, 1, 1, 1],
+  );
+  assert.deepEqual(
+    [config.isRead(3), config.isCleared(4), config.hasSeenMovie(4)],
+    [true, true, true],
+  );
+  assert.equal(config.completion(FOURTH), 0);
+  config.recordCompletion(FOURTH, 2);
+  assert.equal(config.completion(FOURTH), 2);
+  config.markSequenceWatched();
+  assert.deepEqual([...config.bytes.subarray(210, 212)], [2, 2]);
+});
+
+test('a sequence before the title waits for its voices, and can be skipped once watched', async () => {
+  const config = new HimorogiConfig(null, FOURTH);
+  config.recordCompletion(FOURTH, 1);
+  // The setting would leave nothing of it to see.
+  config.skipEffects = true;
+  const run = await play({}, {config, revision: FOURTH, opening: true});
+  const {playSound} = run.host;
+  let speaking = true;
+  run.host.playSound = (path, ...rest) => ({
+    ...playSound(path, ...rest),
+    ended: () => !speaking,
+  });
+  await run.click(100, 100);
+  assert.equal(run.screen(), 'startup');
+  assert.equal(alphaOf(run, 'system/one.bmp'), 255);
+  const white = () => whiteOf(run);
+  // The voice is heard as its picture begins to appear, and the picture stays until it has spoken.
+  await run.until(() => run.log.includes('+se/spoken.ogg'), 8);
+  assert.equal(alphaOf(run, 'system/two.bmp'), 255);
+  assert.ok(white() > 200, `${white()}`);
+  await run.step(200);
+  assert.equal(white(), 0);
+  assert.equal(alphaOf(run, 'system/over.png'), undefined);
+  speaking = false;
+  await run.until(() => alphaOf(run, 'system/over.png') === 255);
+  assert.equal(config.sequenceWatched, false);
+  // The last picture is still there while white covers it.
+  await run.until(() => white() > 200);
+  assert.equal(alphaOf(run, 'system/over.png'), 255);
+  await run.until(() => run.screen() === 'title');
+  assert.ok(config.sequenceWatched);
+  assert.ok(run.log.includes('+bgm/bgm15.ogg loop'));
+  assert.ok(run.log.includes('system/title_base2.png'));
+
+  const again = await play({}, {config, revision: FOURTH, opening: true});
+  await again.step(80);
+  again.game.input.press('left');
+  await again.step(1);
+  // The title appears out of white.
+  assert.deepEqual(again.drawn.at(-1), ['fill', 0xffffff, 255]);
+  await again.step(2);
+  assert.equal(again.screen(), 'title');
+});
+
+test('a sequence goes on below the crossfade that follows an ending', async () => {
+  const config = new HimorogiConfig(null, FOURTH);
+  config.recordCompletion(FOURTH, 1);
+  const run = await play({'start.s': op.end()}, {config, revision: FOURTH});
+  await run.until(() => run.screen() === 'startup');
+  await run.step(1);
+  // White for a second and the first picture in another one, of the three the crossfade takes.
+  const frames = await run.until(() => whiteOf(run) === 0, 4);
+  assert.ok(frames > 100 && frames < 120, `${frames}`);
+  assert.ok(run.drawn.some(([name]) => name === 'captured'));
+});
+
+test('a script names how the volume is finished, but not while an ending is played again', async () => {
+  const script = {'start.s': [...FIRST, ...[0x57, 4, 2, 0], ...op.end()]};
+  const run = await play(script, {revision: FOURTH});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(500, 300);
+  await run.click(500, 300);
+  await run.until(() => run.screen() === 'title');
+  assert.ok(run.log.includes('system/title_base3.png'));
+  assert.ok(run.log.includes('system/title_logo3.png'));
+  assert.ok(run.log.includes('+bgm/last.ogg loop'));
+  const replay = await play({...script, 'again.s': script['start.s']}, {revision: FOURTH});
+  replay.game.follow({kind: 'replay', script: 'again.s'});
+  await replay.until(() => modeOf(replay) === 'message');
+  await replay.click(500, 300);
+  await replay.click(500, 300);
+  await replay.until(() => replay.screen() === 'endings');
+  assert.equal(replay.config.completion(FOURTH), 0);
+});
+
+test('every movie of the fourth volume has to be seen, and the opening changes', async () => {
+  const script = {
+    'start.s': [
+      ...FIRST,
+      ...op.movie(),
+      ...[0xb2, 8, 0, 0, ...u32(1)],
+      ...numbered(2, 'いい'),
+      ...op.end(),
+    ],
+  };
+  const forward = async (config) => {
+    config.markRead(1);
+    const run = await play(script, {config, revision: FOURTH});
+    await run.until(() => modeOf(run) === 'message');
+    await run.click(...summer.forward);
+    await run.until(() => run.game.snapshot().message === 2);
+    return run.log.filter((entry) => entry.startsWith('video/'));
+  };
+  const config = new HimorogiConfig(null, FOURTH);
+  assert.deepEqual(await forward(config), ['video/op.mpg', 'video/gf.mpg']);
+  config.setCleared(4);
+  // The fast-forward ended at the new opening, after which the other movie plays again.
+  assert.deepEqual(await forward(config), ['video/op2.mpg', 'video/gf.mpg']);
+  assert.deepEqual(await forward(config), []);
+  const disabled = new HimorogiConfig(null, FOURTH);
+  disabled.skipMovies = true;
+  assert.deepEqual(await forward(disabled), []);
+  assert.deepEqual([disabled.hasSeenMovie(1), disabled.hasSeenMovie(2)], [true, true]);
+});
+
+test('credits scroll over backgrounds that change, and end with a picture', async () => {
+  const run = await play({'start.s': [...op.credits(1), ...op.end()]}, {revision: FOURTH});
+  await run.until(() => modeOf(run) === 'credits');
+  await run.until(() => alphaOf(run, 'system/credit01_ge.png') !== undefined, 6);
+  assert.equal(alphaOf(run, 'system/creditbase01.bmp'), 255);
+  await run.until(() => alphaOf(run, 'system/creditbase02.bmp') === 255, 21);
+  // Names stay in front of the white between the backgrounds.
+  const names = run.drawn.findIndex(([name]) => name === 'system/credit01_ge.png');
+  assert.ok(names > run.drawn.findIndex(([name, color]) => name === 'fill' && color === 0xffffff));
+  await run.until(() => alphaOf(run, 'system/credit20_ge.png') === 255, 115);
+  await run.until(run.ended, 14);
+});
+
+/** Opens a page of the fourth volume's extras (or settings when `index` is null). */
+const openFourth = (index, config = new HimorogiConfig(null, FOURTH)) => {
+  for (let flag = 1; flag <= 8; flag++) config.setCleared(flag);
+  return openExtra(index, {
+    scripts: {},
+    config,
+    revision: FOURTH,
+    extras: index === null ? summer.configuration : summer.extras,
+  });
+};
+
+test('the movies can be played from the extras', async () => {
+  const run = await openFourth(3);
+  assert.equal(run.screen(), 'movies');
+  run.log.length = 0;
+  await run.click(930, 300);
+  await run.until(() => run.log.includes('video/gf.mpg'), 3);
+  assert.ok(run.log.indexOf('-bgm/bgm14.ogg') < run.log.indexOf('video/gf.mpg'));
+  // The music returns once the last picture of the movie is gone.
+  const frames = await run.until(() => run.log.includes('+bgm/bgm14.ogg loop'), 2);
+  assert.ok(frames > 50, `${frames}`);
+  await run.step(130);
+  await run.click(...at.closeExtra);
+  await run.until(() => run.screen() === 'extras');
+});
+
+test('a track that the music room does not list is played there until another one is chosen', async () => {
+  const config = new HimorogiConfig(null, FOURTH);
+  config.recordCompletion(FOURTH, 2);
+  config.markSequenceWatched();
+  const run = await openFourth(1, config);
+  assert.equal(run.screen(), 'music');
+  run.log.length = 0;
+  const [previous, toggle] = [530, 640];
+  // It stops, and plays again.
+  await run.click(toggle, 490);
+  assert.ok(run.log.includes('-bgm/last.ogg'));
+  await run.click(toggle, 490);
+  assert.ok(run.log.includes('+bgm/last.ogg loop'));
+  await run.click(previous, 490);
+  assert.ok(run.log.includes('+bgm/bgm15.ogg loop'));
+});
+
+test('a page of volumes shows ten characters once two of them are known', async () => {
+  for (const known of [false, true]) {
+    const config = new HimorogiConfig(null, FOURTH);
+    if (known) config.setFlag(0, 1);
+    const run = await openFourth(null, config);
+    await run.click(890, 271);
+    await run.step(80);
+    run.log.length = 0;
+    // Everyone else is heard from the last picture.
+    const others = known ? [790, 600] : [450, 500];
+    await run.click(...others);
+    assert.ok(run.log.includes('+voice/others.ogg'), `${known}`);
+    await run.click(790, 500);
+    assert.equal(run.log.includes('+voice/sample9.ogg'), known);
+    // The volume of one of the two counts from then on.
+    config.setCharacterVolume(9, 20);
+    config.setCharacterVolume(10, 80);
+    config.allVoicesVolume = 100;
+    const speech = await play(
+      {'start.s': [...op.voice('ner0001'), ...op.message('ああ')]},
+      {revision: FOURTH, config},
+    );
+    const volumes = listen(speech);
+    await speech.until(() => modeOf(speech) === 'message');
+    assert.equal(volumes['voice/ner0001.ogg'], known ? 20 : 80);
+  }
+});
+
+test('a chosen slot is heard, and its save appears behind black', async () => {
+  const first = await play(STORY, {revision: FOURTH});
+  await first.until(() => modeOf(first) === 'message');
+  await first.step(20);
+  await first.click(...at.quickSave);
+  await first.until(() => first.saves.size > 0);
+  const run = await play(STORY, {revision: FOURTH, saves: first.saves});
+  await run.until(() => modeOf(run) === 'message');
+  await run.click(...at.load);
+  await run.step(60);
+  const {playSound} = run.host;
+  let sounding = true;
+  run.host.playSound = (...sound) => ({...playSound(...sound), ended: () => !sounding});
+  await run.click(...at.slot(0));
+  await run.step(40);
+  assert.ok(run.log.includes('+se/sys_check.ogg'));
+  await run.click(...at.yes);
+  assert.equal(run.screen(), 'load');
+  assert.ok(!run.log.includes('+se/sys_ok.ogg'));
+  sounding = false;
+  await run.step(40);
+  await run.click(...at.yes);
+  // Black covers the page, then leaves the scene of the save.
+  const black = () => run.drawn.findLast(([name]) => name === 'fill')[2];
+  await run.until(() => black() === 255 && alphaOf(run, 'system/load_base.png') !== undefined);
+  await run.until(() => alphaOf(run, 'system/load_base.png') === undefined);
+  assert.ok(black() > 200);
+  await run.until(() => run.screen() === null, 3);
+  assert.equal(modeOf(run), 'message');
+});
+
+test('a stopped effect loops no more, and a save cannot search in a volume without searches', async () => {
+  // Stopping a looping effect clears its loop flag before a subsequent save.
+  const loopStop = await play(
+    {
+      'start.s': [...op.effect(1, 1, 'rain'), ...[0x29, 4, 1, 0], ...FIRST, ...op.end()],
+    },
+    {revision: FOURTH},
+  );
+  await loopStop.until(() => modeOf(loopStop) === 'message');
+  await loopStop.click(...at.quickSave);
+  await loopStop.until(() => loopStop.saves.size > 0);
+  const saved = decodeSave(loopStop.saves.get('SAVEDATA00.DAT'), HIVER.save);
+  assert.deepEqual(saved.state.effectLoops, [false, false]);
+
+  // A corrupt mode 37 (search) in a volume without search falls back to script mode.
+  const priBytes = encodeSave(
+    saved.state,
+    new Uint8ClampedArray(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4),
+    PRINTEMPS.save,
+  );
+  priBytes[45494 + PRINTEMPS.save.at.mode] = 37;
+  assert.equal(decodeSave(priBytes, PRINTEMPS.save).state.mode, 'script');
+});
+
+test('nothing goes on in a game that ended while it waited', async () => {
+  const waits = ['loadImage', 'decodeImage', 'readScript', 'readFile', 'playMovie', 'readSave'];
+  /** Ends the game during the wait that `begin` leads to, then lets it have what it asked for. */
+  const endDuring = async (name, run, begin) => {
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    let asked = false;
+    for (const wait of waits) {
+      const answer = run.host[wait];
+      run.host[wait] = async (...request) => {
+        asked = true;
+        await held;
+        return answer(...request);
+      };
+    }
+    run.host.prefetchImage = (path) => run.log.push(`prefetched ${path}`);
+    await begin(run);
+    await run.until(() => asked, 5);
+    run.game.dispose();
+    const {length} = run.layers;
+    const state = run.game.snapshot();
+    // The host may still answer, which it logs itself.
+    const own = (entry) => /^(\+|capture|prefetched|save)/.test(entry);
+    run.log.length = 0;
+    release();
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(run.log.filter(own), [], name);
+    assert.deepEqual([run.layers.length, run.screen()], [length, null], name);
+    assert.equal(run.game.snapshot().script, state.script, name);
+    // Only the work that never finished tells that the game was waiting.
+    assert.equal(state.mode, 'loading', name);
+  };
+  const story = async (records, options = {}) => {
+    const config = new HimorogiConfig(null, FOURTH);
+    config.markRead(1);
+    const scripts = {
+      'start.s': [...FIRST, ...records, ...numbered(2, 'いい'), ...op.end()],
+      'next.s': [...op.background('next.bmp'), ...op.scene(10), ...op.end()],
+    };
+    const run = await play(scripts, {revision: FOURTH, config, ...options});
+    await run.until(() => modeOf(run) === 'message');
+    return run;
+  };
+  const leave = async (run) => {
+    await run.click(500, 300);
+    run.game.input.press('left');
+  };
+  const forward = (run) => run.click(...summer.forward);
+  const scene = [...op.background('bg.bmp'), ...op.scene(1000)];
+  const target = FIRST.length;
+  const choice = [...op.options(), ...op.option('はい', target), ...op.choice(2)];
+  await endDuring('a scene', await story(scene), leave);
+  await endDuring('a script', await story(op.load('next.s')), leave);
+  await endDuring('a movie', await story(op.movie()), leave);
+  await endDuring('credits', await story(op.credits(0)), leave);
+  await endDuring('the title', await story(op.end()), leave);
+  await endDuring('a passed choice', await story([...scene, ...choice]), forward);
+  await endDuring('a page', await story([]), (run) => run.click(...at.load));
+  const saved = await story([]);
+  await saved.click(...at.quickSave);
+  await saved.until(() => saved.saves.size > 0);
+  await endDuring('a quick load', saved, (run) => run.click(...at.quickLoad));
+  await endDuring('the movie of a page', await openFourth(3), (run) => run.click(930, 300));
+});
+
+test('a save that is stored as the game ends is remembered', async () => {
+  const run = await play(STORY);
+  await run.until(() => modeOf(run) === 'message');
+  let store;
+  run.host.writeSave = () => new Promise((resolve) => (store = resolve));
+  await run.click(...at.quickSave);
+  await run.until(() => Boolean(store), 3);
+  run.game.dispose();
+  run.log.length = 0;
+  store();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(run.log, ['save']);
 });

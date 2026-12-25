@@ -79,6 +79,8 @@ export class ConfirmDialog {
     const {context, alpha} = this;
     drawQuestion(context, panel, [301, 421], questionY, alpha);
     if (this.phase === 'open' || this.hovered < 0) return;
-    drawAnswer(context, panel, this.hovered, this.phase === 'close' ? 85 : 0, 420, alpha);
+    const {activeX, closeX} = context.revision.layout.slotConfirm;
+    const sourceX = this.phase === 'close' ? closeX : activeX;
+    if (sourceX !== null) drawAnswer(context, panel, this.hovered, sourceX, 420, alpha);
   }
 }

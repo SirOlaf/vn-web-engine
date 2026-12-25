@@ -41,7 +41,8 @@ const library = sources.get('plugin/script.dll');
 const revision = await identifyHimorogi(await library.read(0, library.size));
 console.log(revision.title);
 
-const SIGNATURES = {bmp: 'BM', png: '\x89PNG', ogg: 'OggS', mpg: '\0\0\x01\xba'};
+/** Beginnings of files. A mask of an investigation has a byte for every pixel and no header. */
+const SIGNATURES = {msk: '', bmp: 'BM', png: '\x89PNG', ogg: 'OggS', mpg: '\0\0\x01\xba'};
 const names = new Map();
 let failures = 0;
 for (const [path, source] of sources) {
@@ -58,7 +59,7 @@ for (const [path, source] of sources) {
     }
     const expected = SIGNATURES[entry.name.split('.').pop().toLowerCase()];
     const head = await archive.open(entry).read(0, Math.min(4, entry.size));
-    if (!expected || !String.fromCharCode(...head).startsWith(expected)) bad++;
+    if (expected === undefined || !String.fromCharCode(...head).startsWith(expected)) bad++;
   }
   failures += bad;
   console.log(
@@ -92,7 +93,7 @@ async function pictureSize(path) {
 }
 /** A game without output, whose saves stay in `saves`. */
 function createGame(saves, onScript = () => {}) {
-  const config = new HimorogiConfig();
+  const config = new HimorogiConfig(null, revision);
   for (const flag of clearedFlags.split(',').filter(Boolean)) config.setCleared(Number(flag));
   return new HimorogiGame(
     {
@@ -103,11 +104,13 @@ function createGame(saves, onScript = () => {}) {
         drawCaptured() {},
         thumbnail: (width, height) => new Uint8ClampedArray(width * height * 4),
       },
+      cursor: {setVisible() {}},
       display: {fullScreen: false, setFullScreen() {}, stretch: false, setStretch() {}},
       loadImage: async (path) => (has(path) ? pictureSize(path) : null),
       decodeImage: async () => ({width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT}),
       prefetchImage() {},
       readScript: async (name) => (onScript(name), files.read(`script/${name}`)),
+      readFile: (path) => files.read(path),
       createTextLayer: (width, height) => ({width, height, clear() {}, add() {}}),
       playSound: (path) => (has(path), {setVolume() {}, ended: () => true, stop() {}}),
       playMovie: async (path) => Boolean(has(path)),
@@ -136,6 +139,24 @@ const button = (command) => {
 };
 const QUICK_SAVE = button('quick-save');
 const QUICK_FILE = saveFileName(QUICK_SLOT);
+
+const maskPoints = new Map();
+/** A point in every region of a mask. */
+async function examinable(mask) {
+  let cached = maskPoints.get(mask);
+  if (cached) return cached;
+  const regions = await files.read(`system/search${String(mask).padStart(2, '0')}mask.msk`);
+  const points = new Map();
+  const start = 16 * 1280,
+    end = Math.min(regions.length, 701 * 1280);
+  for (let at = start; at < end; at++) {
+    const region = regions[at];
+    if (region && !points.has(region)) points.set(region, [at % 1280, Math.floor(at / 1280)]);
+  }
+  cached = [...points].sort(([a], [b]) => a - b).map(([, point]) => point);
+  maskPoints.set(mask, cached);
+  return cached;
+}
 
 let now = 0;
 const advance = (game) => game.frame((now += 1000 / FRAME_RATE));
@@ -169,7 +190,7 @@ async function reload(bytes, rewind = false) {
 function returnsTo(save, original) {
   const [[choice, lines], [expected, all]] = [save, original].map((bytes) => {
     const {state} = decodeSave(bytes, revision.save);
-    const {windowStyle, windowShown, bgmLoops, levels, history, date, ...kept} = state;
+    const {windowStyle, windowShown, bgmLoops, levels, history, search, date, ...kept} = state;
     const {backlog, sprites, ...choice} = kept;
     const places = sprites.map((sprite) => ({...sprite, movement: null}));
     return [JSON.stringify([choice, places]), JSON.stringify(backlog).slice(1)];
@@ -217,6 +238,8 @@ const game = createGame(saves, (name) => visited.push(name));
 await game.start('scenario');
 let messages = 0,
   last = -1,
+  lastMode = '',
+  examinations = 0,
   choosing = false,
   due = false;
 const ended = () => game.snapshot().screen !== null;
@@ -229,7 +252,10 @@ while (!ended() && visited.length < 500) {
   // Now and then, and at every choice, the game is saved and restored by another one.
   if (message !== last && messages % 20 === 0) due = true;
   last = message;
-  if ((due && mode === 'message') || newChoice) {
+  const newWait =
+    ['search', 'click'].includes(mode) && mode !== lastMode && game.mode.window !== false;
+  lastMode = mode;
+  if ((due && mode === 'message') || newChoice || newWait) {
     due = false;
     while (mode === 'choice' && !game.mode.screen.ready) advance(game);
     game.interfaceShown = true;
@@ -263,6 +289,11 @@ while (!ended() && visited.length < 500) {
     game.input.move(...middle(AREAS[Number(option[(choices - 1) % option.length])]));
     // The first option stands in for one the choice does not offer.
     if (frames % 200 === 199) game.input.move(...middle(AREAS[0]));
+  } else if (mode === 'search') {
+    // Everything in the scene is examined in turn.
+    const places = await examinable(game.mask);
+    game.input.move(...places[examinations % places.length]);
+    if (frames % 2) examinations++;
   } else game.input.move(0, 0);
   if (mode !== 'script' && mode !== 'loading' && frames % 2) game.input.press('left');
   advance(game);
@@ -273,6 +304,7 @@ while (!ended() && visited.length < 500) {
 console.log(
   `Played ${visited.length} scripts, ${messages} messages and ${choices} choices in ${frames} frames; ended: ${ended()}.`,
 );
+if (examinations) console.log(`Examined ${examinations} things.`);
 console.log(`Saved and restored ${reloads} times, returned to ${rewinds} choices.`);
 console.log(
   `Last script: ${visited.at(-1)}. Missing resources: ${[...missing].join(', ') || 'none'}.`,

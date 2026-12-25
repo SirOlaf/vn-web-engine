@@ -11,8 +11,10 @@ import {
 import type {HimorogiInput} from './input.js';
 import {layoutLine, LINE_PITCH, MessageLayout, RUBY_SIZE, type PlacedGlyph} from './text-layout.js';
 
-/** A window style that shows nothing but its buttons. */
+/** A window style that shows nothing but its buttons, without the one that hides it. */
 const BUTTONS_ONLY = 2;
+/** From the button that hides the window to the next one. */
+const HIDE_WIDTH = 20;
 const WAIT_FRAMES = 29,
   WAIT_FRAME_MS = 50;
 const VERTICAL_START = 1200;
@@ -44,6 +46,7 @@ export class MessageWindow {
   /** Messages on the page of vertical text. */
   private page: Uint8Array[] = [];
   private hovered: WindowButton | null = null;
+  private buttonsDrawn = false;
   private gaugeIndex = 0;
   private gaugeAnimation: {kind: number; started: number} | null = null;
   private end = {x: 0, y: 0};
@@ -75,6 +78,10 @@ export class MessageWindow {
   get windowStyle(): number {
     return this.style;
   }
+  /** The style has a button to hide the window. */
+  get hides(): boolean {
+    return this.style !== BUTTONS_ONLY;
+  }
   /** How many messages are on the page of vertical text. */
   get pageMessages(): number {
     return this.page.length;
@@ -102,6 +109,7 @@ export class MessageWindow {
   /** Hides the window and forgets its text. */
   reset(): void {
     this.shown = false;
+    this.buttonsDrawn = false;
     this.fade = null;
     this.gaugeAnimation = null;
     this.hovered = null;
@@ -117,6 +125,7 @@ export class MessageWindow {
     this.text.clear();
     this.ruby.clear();
     this.speaker.clear();
+    this.end = {x: 0, y: 0};
   }
 
   beginMessage(message: Uint8Array, name: Uint8Array): MessageLayout {
@@ -213,13 +222,25 @@ export class MessageWindow {
     affection: number;
     skip: boolean;
     auto: boolean;
+    /** Draws the buttons by themselves, without the window or the lines between them. */
+    buttonsOnly?: boolean;
   }): void {
-    if (!this.shown || !this.pictures) return;
+    this.buttonsDrawn = false;
+    if (!this.pictures || (!this.shown && !state.buttonsOnly)) return;
+    this.buttonsDrawn = true;
+    if (state.buttonsOnly) {
+      for (const button of this.menu.buttons) this.drawButton(button, 0);
+      this.drawModes(state);
+      return;
+    }
     const {canvas} = this.host;
     const {frame, menu} = this.pictures;
     const {opacity} = this;
     const {x, width} = this.menu;
-    if (this.style) {
+    if (this.style === BUTTONS_ONLY) {
+      const rest = width - HIDE_WIDTH;
+      canvas.draw(menu, x + HIDE_WIDTH, 701, rest, 20, HIDE_WIDTH, 0, rest, 20);
+    } else if (this.style) {
       if (this.background)
         canvas.draw(this.background, 0, 0, 1280, 720, 0, 0, 1280, 720, this.fade ?? opacity);
       canvas.draw(menu, x, 701, width, 20, 0, 0, width, 20, this.fade ?? 255);
@@ -237,6 +258,9 @@ export class MessageWindow {
       canvas.draw(this.ruby, 340 - RUBY_MARGIN, 572 - RUBY_SIZE, 1280, 720, 0, 0, 1280, 720);
       if (state.face) canvas.draw(state.face, 65, 543, 178, 152, 0, 0, 178, 152);
     }
+    this.drawModes(state);
+  }
+  private drawModes(state: {skip: boolean; auto: boolean}): void {
     for (const button of this.menu.buttons)
       if ((state.skip && button.command === 'skip') || (state.auto && button.command === 'auto'))
         this.drawButton(button);
@@ -275,7 +299,7 @@ export class MessageWindow {
     canvas.draw(gauge, 1156, 434, 84, 104, 0, 104 * this.gaugeIndex, 84, 104);
   }
 
-  private drawButton({area, picture}: WindowButton): void {
+  private drawButton({area, picture}: WindowButton, sourceY = 20): void {
     const [x, width, height] = picture;
     this.host.canvas.draw(
       this.pictures!.menu,
@@ -284,18 +308,19 @@ export class MessageWindow {
       width,
       height,
       x,
-      20,
+      sourceY,
       width,
       height,
     );
   }
+  /** Lights up the button under the pointer when the window or its buttons are drawn. */
   drawHover(): void {
-    if (this.shown && this.hovered) this.drawButton(this.hovered);
+    if (this.hovered && this.buttonsDrawn) this.drawButton(this.hovered);
   }
   drawWaitIcon(now: number): void {
     if (!this.pictures) return;
     const frame = Math.floor(now / WAIT_FRAME_MS) % WAIT_FRAMES;
-    const [x, y] = this.style ? [this.end.x - 3, this.end.y + 21] : [1060, 660];
+    const [x, y] = this.style === 1 ? [this.end.x - 3, this.end.y + 21] : [1060, 660];
     this.host.canvas.draw(this.pictures.wait, x, y, 32, 32, 32 * frame, 0, 32, 32);
   }
 }

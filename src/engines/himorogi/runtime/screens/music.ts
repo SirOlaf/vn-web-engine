@@ -28,7 +28,7 @@ export class MusicScreen extends GalleryScreen {
 
   private constructor(context: ScreenContext, base: HimorogiImage, parts: HimorogiImage) {
     super(context, base, parts, exitButtons(context.revision.layout.music.exitTop));
-    // The title's music is still playing.
+    // The title's music is still playing, which the page may not list.
     this.track = this.tracks.indexOf(titleTrack(context));
   }
   static async load(context: ScreenContext): Promise<MusicScreen> {
@@ -62,19 +62,26 @@ export class MusicScreen extends GalleryScreen {
       context.play('sys_ok');
       if (this.hoveredControl === TOGGLE) {
         this.playing = !this.playing;
-        this.select(this.track);
-      } else this.select(this.track + (this.hoveredControl === PREVIOUS ? -1 : 1));
+        this.play();
+      } else if (this.hoveredControl === PREVIOUS) this.select(Math.max(0, this.track) - 1);
+      else this.select(this.track + 1);
     }
     return null;
   }
   private select(track: number): void {
     this.track = (track + this.tracks.length) % this.tracks.length;
-    this.context.music.play(this.playing ? this.tracks[this.track]! : null);
+    this.play();
+  }
+  private play(): void {
+    this.context.music.play(this.playing ? this.playedTrack : null);
+  }
+  private get playedTrack(): string {
+    return this.tracks[this.track] ?? titleTrack(this.context);
   }
   /** Brings the music of the title back. */
   protected override leave(destination: 'close' | 'title'): null {
     const title = titleTrack(this.context);
-    if (!this.playing || this.tracks[this.track] !== title) this.context.music.play(title);
+    if (!this.playing || this.playedTrack !== title) this.context.music.play(title);
     return super.leave(destination);
   }
 

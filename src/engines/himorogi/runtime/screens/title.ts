@@ -29,9 +29,11 @@ const SHEET_X = 1080,
   SHEET_FROM = 1280;
 
 type Logo = HimorogiLayout['title']['logo'];
-/** Logo once the volume is finished. */
-const CLEARED_LOGO: Logo = [{name: 'title_logo2.png', x: 0, y: 0, order: 0}];
-const CLEARED_LOGO_FADE = 2000;
+/** The logo once the volume is finished is a single picture. */
+const finishedLogo = (number: string): Logo => [
+  {name: `title_logo${number}.png`, x: 0, y: 0, order: 0},
+];
+const FINISHED_LOGO_FADE = 2000;
 /** A picture of the logo starts once the one before it has reached this opacity. */
 const LOGO_NEXT = 180;
 
@@ -76,8 +78,8 @@ export class TitleScreen implements Screen {
       return [ITEM_X, y, right, y + ITEM_HEIGHT - 1];
     });
   }
-  private get cleared(): boolean {
-    return this.context.config.hasFinished(this.context.revision);
+  private get finished(): boolean {
+    return this.context.config.completion(this.context.revision) > 0;
   }
   private get offersExtras(): boolean {
     const {config, revision} = this.context;
@@ -87,7 +89,7 @@ export class TitleScreen implements Screen {
     const {config, revision} = this.context;
     const {epilogue} = revision;
     if (!epilogue) return false;
-    return epilogue.unlock ? config.opens(epilogue.unlock) : this.cleared;
+    return epilogue.unlock ? config.opens(epilogue.unlock) : this.finished;
   }
   /** The chosen item leaves the title behind. */
   private get ends(): boolean {
@@ -96,11 +98,13 @@ export class TitleScreen implements Screen {
 
   static async load(context: ScreenContext, opening: boolean): Promise<TitleScreen> {
     const {config, host, revision} = context;
-    const cleared = config.hasFinished(revision);
-    const logo = cleared ? CLEARED_LOGO : revision.layout.title.logo;
+    // The pictures are numbered by how the volume was finished, from 2.
+    const completion = config.completion(revision);
+    const number = completion ? `${completion + 1}` : '';
+    const logo = completion ? finishedLogo(number) : revision.layout.title.logo;
     const [base, sheet, parts, ...pictures] = await screenPictures(
       host,
-      cleared ? 'title_base2.png' : 'title_base.png',
+      `title_base${number}.png`,
       'title_sheet.png',
       'title_parts.png',
       ...logo.map(({name}) => name),
@@ -156,7 +160,7 @@ export class TitleScreen implements Screen {
     }
     this.logoStarted ??= now;
     const {logoFade} = this.context.revision.layout.title;
-    const duration = this.cleared ? CLEARED_LOGO_FADE : logoFade;
+    const duration = this.finished ? FINISHED_LOGO_FADE : logoFade;
     const delay = Math.ceil((LOGO_NEXT * duration) / 255);
     const elapsed = now - this.logoStarted;
     this.logoAlphas = this.logo.map(({order}) =>

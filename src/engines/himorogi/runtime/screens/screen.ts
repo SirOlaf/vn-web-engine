@@ -1,5 +1,5 @@
 import type {HimorogiConfig} from '../../config.js';
-import type {HimorogiRevision} from '../../revision.js';
+import type {ExtrasPage, HimorogiOpening, HimorogiRevision} from '../../revision.js';
 import type {ScenarioState, Snapshot} from '../../save-data.js';
 import {requirePicture, type HimorogiHost, type HimorogiImage} from '../host.js';
 import type {HimorogiInput} from '../input.js';
@@ -7,17 +7,7 @@ import {radians} from '../tween.js';
 
 /** Screens another screen or the message window can open. */
 export type ScreenName =
-  | 'save'
-  | 'load'
-  | 'configuration'
-  | 'backlog'
-  | 'exit'
-  | 'extras'
-  | 'graphics'
-  | 'music'
-  | 'voices'
-  | 'comics'
-  | 'endings';
+  'save' | 'load' | 'configuration' | 'backlog' | 'exit' | 'extras' | ExtrasPage;
 
 export type ScreenAction =
   /** Returns to what is below. */
@@ -35,7 +25,13 @@ export type ScreenAction =
    * Restores a save below this screen, which then fades out by itself, or removes the screen and
    * crossfades to the save. The scenario goes on after the crossfade.
    */
-  | {readonly kind: 'restore'; readonly state: ScenarioState; readonly crossfade?: number}
+  | {
+      readonly kind: 'restore';
+      readonly state: ScenarioState;
+      readonly crossfade?: number;
+      /** Skips pushing `LoadBehindBlack` when it is already on top. */
+      readonly immediate?: true;
+    }
   | {readonly kind: 'quit'};
 
 /** A screen above the scenario. While it is shown, the scenario below stands still. */
@@ -59,6 +55,9 @@ export interface ScreenContext {
   wait(work: Promise<void>): void;
   /** Plays an interface sound from `se.iga`. */
   play(name: string): void;
+  /** The interface sound played last is over. */
+  soundEnded(): boolean;
+  stopSound(): void;
   readonly music: {
     /** `null` stops it. */
     play(name: string | null): void;
@@ -96,11 +95,13 @@ export function screenPictures<const Names extends readonly string[]>(
   return pictures as Promise<{-readonly [K in keyof Names]: HimorogiImage}>;
 }
 
-/** Track of the title, which changes once the volume is finished. */
-export function titleTrack({config, revision}: Pick<ScreenContext, 'config' | 'revision'>): string {
-  const {cleared, first} = revision.titleMusic;
-  return config.hasFinished(revision) ? cleared : first;
+type Progress = Pick<ScreenContext, 'config' | 'revision'>;
+/** What comes before the title, which changes once the volume is finished. */
+export function opening({config, revision}: Progress): HimorogiOpening {
+  return revision.openings[config.completion(revision)]!;
 }
+/** Track of the title. */
+export const titleTrack = (context: Progress): string => opening(context).music;
 
 /** Draws part of a picture in its own size. */
 export function blit(
@@ -125,6 +126,16 @@ export function blitWhole(
 ): void {
   blit(context, image, [x, y], image.width, image.height, 0, 0, alpha);
 }
+
+/** Opacities change linearly from the first to the second value. */
+export type Opacity = readonly [from: number, to: number];
+export const OPACITY_HIDDEN: Opacity = [0, 0],
+  OPACITY_SHOWN: Opacity = [255, 255],
+  OPACITY_APPEARS: Opacity = [0, 255],
+  OPACITY_VANISHES: Opacity = [255, 0];
+
+export const mixOpacity = ([from, to]: Opacity, progress: number): number =>
+  Math.trunc(from + (to - from) * progress);
 
 /** Opacity of a button that lights up once after it was pressed. */
 export const flash = (progress: number): number =>

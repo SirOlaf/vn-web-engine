@@ -1,3 +1,4 @@
+import type {CursorHost} from '../../../input/cursor-host.js';
 import type {PlacedGlyph} from './text-layout.js';
 
 /** ＭＳ 明朝, or ＭＳ ゴシック for the messages of the save slots. */
@@ -59,6 +60,7 @@ export interface HimorogiSound {
 
 export interface HimorogiHost {
   readonly canvas: HimorogiCanvas;
+  readonly cursor: Pick<CursorHost, 'setVisible'>;
   readonly display: HimorogiDisplay;
   /** Resolves to null when the installation has no such picture. */
   loadImage(path: string): Promise<HimorogiImage | null>;
@@ -67,6 +69,8 @@ export interface HimorogiHost {
   /** Hints that a picture will be needed soon. */
   prefetchImage(path: string): void;
   readScript(name: string): Promise<Uint8Array | null>;
+  /** Reads another file as it is, or resolves to null when the installation does not have it. */
+  readFile(path: string): Promise<Uint8Array | null>;
   createTextLayer(width: number, height: number, face?: TextFace): HimorogiTextLayer;
   playSound(path: string, loop: boolean, volume: number): HimorogiSound;
   /**
@@ -85,6 +89,34 @@ export interface HimorogiHost {
   /** The player ended the game. */
   quit(): void;
   random(): number;
+}
+
+/**
+ * The host of a game that can end while it waits. What it asked for does not arrive after that, so
+ * nothing goes on that would load, draw or sound. Only a stored save is still reported, because the
+ * configuration remembers it.
+ */
+export function untilEnded(host: HimorogiHost, ended: () => boolean): HimorogiHost {
+  const arriving = <T>(answer: Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      answer.then(
+        (value) => {
+          if (!ended()) resolve(value);
+        },
+        (error: unknown) => {
+          if (!ended()) reject(error);
+        },
+      );
+    });
+  const answers: Partial<HimorogiHost> = {
+    loadImage: (path) => arriving(host.loadImage(path)),
+    decodeImage: (bytes) => arriving(host.decodeImage(bytes)),
+    readScript: (name) => arriving(host.readScript(name)),
+    readFile: (path) => arriving(host.readFile(path)),
+    playMovie: (path, skippable) => arriving(host.playMovie(path, skippable)),
+    readSave: (name) => arriving(host.readSave(name)),
+  };
+  return Object.assign(Object.create(host) as HimorogiHost, answers);
 }
 
 /** Loads a picture and reports it when the installation does not have it. */

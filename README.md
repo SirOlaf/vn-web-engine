@@ -24,6 +24,7 @@ Zero setup. Visit the page and select your local game files, optionally install 
 | FLOWERS -Le volume sur printemps-     | Himorogi      | Complete      |
 | FLOWERS -Le volume sur été-           | Himorogi      | Complete      |
 | FLOWERS -Le volume sur automne-       | Himorogi      | Complete      |
+| FLOWERS -Le volume sur hiver-         | Himorogi      | Complete      |
 
 The games share browser services for files, storage, audio, video, graphics, and input. Reusable interpreters live under `src/engines/`; installation identity and explicit game compatibility profiles are selected separately.
 See [BGI compatibility](docs/buriko-compatibility.md) for revision selection, optional metadata, native evidence, and current verification limits.

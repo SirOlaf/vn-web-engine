@@ -86,17 +86,13 @@ export class ComicsScreen extends GalleryScreen {
     const {context, parts, alpha} = this;
     this.drawName(this.hovered);
     if (context.revision.layout.comics.marksOpen) this.drawName(this.comic);
-    if (this.hoveredPanel >= 0)
-      blit(
-        context,
-        parts,
-        PANEL_AREAS[this.hoveredPanel]!,
-        52,
-        26,
-        52 * this.hoveredPanel,
-        160,
-        alpha,
-      );
+    if (this.hoveredPanel >= 0) {
+      const {turns, turnMargin} = context.revision.layout.comics;
+      const [left, top] = PANEL_AREAS[this.hoveredPanel]!;
+      const [x, y, width, height] = turns[this.hoveredPanel]!;
+      const at = [left - turnMargin, top - turnMargin] as const;
+      blit(context, parts, at, width, height, x, y, alpha);
+    }
     this.drawExit();
     if (this.picture)
       blit(

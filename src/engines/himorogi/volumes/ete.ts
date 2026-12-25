@@ -1,5 +1,6 @@
 import type {HimorogiRevision} from '../revision.js';
 import type {SaveLayout} from '../save-data.js';
+import {PRINTEMPS} from './printemps.js';
 
 const PICTURES: readonly (readonly string[])[] = [
   ['ev01a.bmp'],
@@ -175,6 +176,10 @@ export const ETE: HimorogiRevision = {
   epilogue: {script: '02a_08000.s'},
   extraHanging: '',
   asksQuickLoad: true,
+  fullChoices: false,
+  backlogSetsQuestion: false,
+  controlDisablesMenu: false,
+  recordsEachMovie: false,
   voices: ['eri', 'suo', 'rik', 'ich', 'dal', 'chi', 'ner', 'yuz', 'rin'],
   gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
@@ -207,12 +212,24 @@ export const ETE: HimorogiRevision = {
       end: 5000,
     },
   },
-  startup: {
-    first: ['logo1.bmp', 'logo2.bmp', 'caution01.bmp'],
-    cleared: ['logo3.bmp', 'logo4.bmp', 'caution03.bmp', 'caution04.bmp', 'caution05.bmp'],
-    crossfade: 5000,
-  },
-  titleMusic: {first: 'bgm11', cleared: 'bgm12b'},
+  openings: [
+    {
+      startup: {
+        pictures: ['logo1.bmp', 'logo2.bmp', 'caution01.bmp'],
+        crossfade: 5000,
+        ends: 'black',
+      },
+      music: 'bgm11',
+    },
+    {
+      startup: {
+        pictures: ['logo3.bmp', 'logo4.bmp', 'caution03.bmp', 'caution04.bmp', 'caution05.bmp'],
+        crossfade: 5000,
+        ends: 'white',
+      },
+      music: 'bgm12b',
+    },
+  ],
   tracks: [
     'bgm01b',
     'bgm01c',
@@ -279,6 +296,7 @@ export const ETE: HimorogiRevision = {
     extras: {any: ROUTES},
     graphics: {all: [2]},
     music: {all: [1]},
+    voices: 'pictures',
     comics: {all: ENDINGS.map(({flag}) => flag)},
     endings: {any: ROUTES},
   },
@@ -316,6 +334,12 @@ export const ETE: HimorogiRevision = {
       logoFade: 1800,
     },
     pressedExits: 'instead',
+    characters: PRINTEMPS.layout.characters,
+    backlogWidth: PRINTEMPS.layout.backlogWidth,
+    loadsBehindBlack: false,
+    slotConfirm: PRINTEMPS.layout.slotConfirm,
+    extras: PRINTEMPS.layout.extras,
+    comments: PRINTEMPS.layout.comments,
     music: {tracksTop: 104, exitTop: 360, controlsTop: 436},
     endings: {perColumn: 5, inset: 0, exitTop: 250},
     comics: {
@@ -324,6 +348,8 @@ export const ETE: HimorogiRevision = {
       tops: [237, 292, 347],
       perColumn: 3,
       marksOpen: false,
+      turns: PRINTEMPS.layout.comics.turns,
+      turnMargin: 0,
     },
   },
 };

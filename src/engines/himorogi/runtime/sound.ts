@@ -75,8 +75,8 @@ export class SoundChannel {
   /** The file the script asked for, which a save keeps. Other sounds may play in its place. */
   name = '';
   readonly level = new VolumeLevel();
-  /** Whether the effect that plays again after a fast-forward loops, or null for none. */
-  resumedLoop: boolean | null = null;
+  /** It was asked for as a loop, which plays again after a fast-forward. */
+  loops = false;
   private sound: ScriptSound | null = null;
 
   constructor(private readonly host: HimorogiHost) {}
@@ -97,7 +97,6 @@ export class SoundChannel {
   reset(): void {
     this.stop();
     this.name = '';
-    this.resumedLoop = null;
     this.level.set(100);
   }
   fadeIn(now: number, duration: number): void {

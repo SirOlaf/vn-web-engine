@@ -8,6 +8,9 @@ export const CONFIG_FILE = 'CONFIG.DAT';
 export const CONFIG_SIZE = 68308;
 
 const COMPLETED = 210,
+  /** Only where a volume records it. What follows up to the movies is then one byte further on. */
+  SEQUENCE_WATCHED = 211,
+  EXTRAS = 211,
   CLEAR_FLAGS = 331,
   CG_FLAGS = 351,
   CHOICES = 1631,
@@ -17,9 +20,10 @@ const COMPLETED = 210,
   SAVE_PAGE = 68256,
   LAST_SAVE = 68260,
   FLAGS = 68264;
-/** Volumes stored for characters, and those the player can change. */
+/** What the original writes once its last sequence of pictures was watched. */
+const WATCHED = 2;
+/** Volumes stored for characters, of which the player can change the first ones. */
 const CHARACTER_VOLUMES = 44;
-export const SHOWN_CHARACTERS = 10;
 
 /** Variants the gallery can hold of each picture. */
 export const PICTURE_VARIANTS = 10;
@@ -31,11 +35,17 @@ export const pictureIndex = (picture: number, variant: number): number =>
 export class HimorogiConfig {
   readonly bytes: Uint8Array;
   private readonly view: DataView;
+  /** How far the player's progress is moved by `SEQUENCE_WATCHED`. */
+  private readonly shift: number;
   /** Something was recorded since the configuration was last saved. */
   changed = false;
 
-  constructor(stored?: Uint8Array | null) {
+  constructor(
+    stored?: Uint8Array | null,
+    {recordsSequence}: Pick<HimorogiRevision, 'recordsSequence'> = {},
+  ) {
     this.bytes = new Uint8Array(CONFIG_SIZE);
+    this.shift = recordsSequence ? 1 : 0;
     this.view = byteDataView(this.bytes);
     this.reset();
     this.restore(stored);
@@ -61,14 +71,22 @@ export class HimorogiConfig {
     this.windowOpacity = 60;
     this.record(209, 0);
   }
-  resetCharacterVolumes(): void {
-    for (let i = 0; i < SHOWN_CHARACTERS; i++) this.setCharacterVolume(i, 50);
+  /** Of the first `count` characters. */
+  resetCharacterVolumes(count: number): void {
+    for (let i = 0; i < count; i++) this.setCharacterVolume(i, 50);
   }
 
   private record(offset: number, value: number): void {
     if (this.bytes[offset] === value) return;
     this.bytes[offset] = value;
     this.changed = true;
+  }
+  /** A byte of the player's progress. */
+  private progress(offset: number): number {
+    return this.bytes[offset + this.shift]!;
+  }
+  private recordProgress(offset: number, value: number): void {
+    this.record(offset + this.shift, value);
   }
   private u32(offset: number): number {
     return this.view.getUint32(offset, true);
@@ -186,13 +204,13 @@ export class HimorogiConfig {
   }
 
   isRead(message: number): boolean {
-    return message < READ_COUNT && this.bytes[READ + message] !== 0;
+    return message < READ_COUNT && this.progress(READ + message) !== 0;
   }
   markRead(message: number): void {
-    if (message < READ_COUNT) this.record(READ + message, 1);
+    if (message < READ_COUNT) this.recordProgress(READ + message, 1);
   }
   isCleared(flag: number): boolean {
-    return this.bytes[CLEAR_FLAGS + flag] === 1;
+    return this.progress(CLEAR_FLAGS + flag) === 1;
   }
   /** Clear flag 1. Rules for which a volume names no other condition test it. */
   get routeCleared(): boolean {
@@ -203,31 +221,43 @@ export class HimorogiConfig {
       ? unlock.all.every((flag) => this.isCleared(flag))
       : unlock.any.some((flag) => this.isCleared(flag));
   }
-  /** Everything that finishes the volume is cleared, which changes the logos and the title. */
-  hasFinished({completion}: Pick<HimorogiRevision, 'completion'>): boolean {
-    return completion ? this.bytes[COMPLETED] !== 0 : this.routeCleared;
+  /**
+   * How far the volume is finished, which changes the logos and the title: 0 at first, and an index
+   * into what the volume lists for them.
+   */
+  completion({completion, openings}: Pick<HimorogiRevision, 'completion' | 'openings'>): number {
+    const stage = completion ? this.bytes[COMPLETED]! : this.routeCleared ? 1 : 0;
+    return Math.min(stage, openings.length - 1);
   }
   /** Opcode 57 records that the volume is finished, where a volume has such a flag. */
-  recordCompletion({completion}: Pick<HimorogiRevision, 'completion'>): void {
-    if (completion && this.opens(completion)) this.record(COMPLETED, 1);
+  recordCompletion({completion}: Pick<HimorogiRevision, 'completion'>, stage = 0): void {
+    if (completion === 'scripted') this.record(COMPLETED, stage);
+    else if (completion && this.opens(completion)) this.record(COMPLETED, 1);
+  }
+  /** The pictures and voices before the title were watched to their end, and can be skipped. */
+  get sequenceWatched(): boolean {
+    return this.bytes[SEQUENCE_WATCHED] === WATCHED;
+  }
+  markSequenceWatched(): void {
+    this.record(SEQUENCE_WATCHED, WATCHED);
   }
   setCleared(flag: number): void {
-    this.record(CLEAR_FLAGS + flag, 1);
+    this.recordProgress(CLEAR_FLAGS + flag, 1);
   }
   isChosen(choice: number, option: number): boolean {
-    return this.bytes[CHOICES + choice * 4 + option] !== 0;
+    return this.progress(CHOICES + choice * 4 + option) !== 0;
   }
   markChosen(choice: number, option: number): void {
-    this.record(CHOICES + choice * 4 + option, 1);
+    this.recordProgress(CHOICES + choice * 4 + option, 1);
   }
   hasSeenMovie(movie: number): boolean {
-    return this.bytes[MOVIES + movie] !== 0;
+    return this.progress(MOVIES + movie) !== 0;
   }
   markMovieSeen(movie: number): void {
-    this.record(MOVIES + movie, 1);
+    this.recordProgress(MOVIES + movie, 1);
   }
   setExtra(group: number, entry: number): void {
-    this.record(211 + group * 30 + entry, 1);
+    this.recordProgress(EXTRAS + group * 30 + entry, 1);
   }
   flag(flag: number): boolean {
     return this.bytes[FLAGS + flag] !== 0;
@@ -237,10 +267,10 @@ export class HimorogiConfig {
   }
   /** How a picture was seen: 0 not at all, 1 as a background, 2 as a sprite. */
   pictureSeen(index: number): number {
-    return this.bytes[CG_FLAGS + index]!;
+    return this.progress(CG_FLAGS + index);
   }
   /** Marks a picture seen, as a background (1) or as a sprite (2). */
   markPicture(index: number, how: 1 | 2): void {
-    this.record(CG_FLAGS + index, how);
+    this.recordProgress(CG_FLAGS + index, how);
   }
 }

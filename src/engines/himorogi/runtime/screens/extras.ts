@@ -1,4 +1,5 @@
 import {pictureIndex} from '../../config.js';
+import type {ExtrasPage} from '../../revision.js';
 import type {HimorogiImage} from '../host.js';
 import {
   blit,
@@ -9,15 +10,21 @@ import {
   type ScreenContext,
 } from './screen.js';
 
-type Page = 'graphics' | 'music' | 'voices' | 'comics' | 'endings';
-const ENTRIES: readonly {readonly screen: Page; readonly area: Rect}[] = (
-  ['graphics', 'music', 'voices', 'comics', 'endings'] as const
-).map((screen, i) => ({screen, area: [78 + 231 * i, 248, 278 + 231 * i, 368]}));
+const WIDTH = 200,
+  HEIGHT = 120;
 const CLOSE_AREA: Rect = [1194, 650, 1232, 683];
+
+interface Entry {
+  readonly page: ExtrasPage;
+  readonly area: Rect;
+  readonly at: readonly [x: number, y: number];
+  readonly lit: readonly [x: number, y: number];
+}
 
 /** The menu of the extras (0x1002F930). */
 export class ExtrasScreen extends PageScreen {
   readonly name = 'extras';
+  private readonly entries: readonly Entry[];
   private hovered = -1;
   private closing = false;
 
@@ -27,6 +34,12 @@ export class ExtrasScreen extends PageScreen {
     private readonly parts: HimorogiImage,
   ) {
     super(context, base, 1000, 1000);
+    this.entries = context.revision.layout.extras.pages.map(({page, at, lit}) => ({
+      page,
+      at,
+      lit,
+      area: [at[0], at[1], at[0] + WIDTH, at[1] + HEIGHT],
+    }));
   }
 
   static async load(context: ScreenContext): Promise<ExtrasScreen> {
@@ -38,30 +51,28 @@ export class ExtrasScreen extends PageScreen {
     return new ExtrasScreen(context, base, parts);
   }
 
-  /** 0x1002FA30: some entries have to be earned. */
-  private isUnlocked(screen: Page): boolean {
+  /** 0x1002FA30: some pages have to be earned. */
+  private isUnlocked(page: ExtrasPage): boolean {
     const {config, revision} = this.context;
-    if (screen === 'voices')
+    const unlock = revision.unlocks[page];
+    if (unlock === 'pictures')
       return revision.pictures.every((row, i) =>
         row.every((name, j) => !name || config.pictureSeen(pictureIndex(i, j)) !== 0),
       );
-    const unlock = revision.unlocks[screen];
     return !unlock || config.opens(unlock);
   }
 
   protected interact(): ScreenAction | null {
-    const {context} = this;
+    const {context, entries} = this;
     const {input} = context;
-    this.hovered = ENTRIES.findIndex(
-      ({screen, area}) => input.inside(area) && this.isUnlocked(screen),
-    );
+    this.hovered = entries.findIndex(({area, page}) => input.inside(area) && this.isUnlocked(page));
     this.closing = input.inside(CLOSE_AREA);
     const {left, right} = input;
     if (!left && !right) return null;
     input.clear();
     if (left && this.hovered >= 0) {
       context.play('sys_ok');
-      return {kind: 'open', screen: ENTRIES[this.hovered]!.screen};
+      return {kind: 'open', screen: entries[this.hovered]!.page};
     }
     if (!right && !this.closing) return null;
     context.play(right ? 'sys_cancel' : 'sys_ok');
@@ -74,14 +85,20 @@ export class ExtrasScreen extends PageScreen {
     this.closing = false;
   }
 
+  private drawClose(sourceY: number, opacity: number): void {
+    const [x, , width, height] = this.context.revision.layout.extras.close;
+    blit(this.context, this.parts, CLOSE_AREA, width, height, x, sourceY, opacity);
+  }
+
   protected drawContents(): void {
     const {context, parts, alpha} = this;
-    if (this.closing) blit(context, parts, CLOSE_AREA, 37, 35, 1220, 0, alpha);
-    const entry = ENTRIES[this.hovered];
-    if (entry) {
-      const [x, y] = entry.area;
-      blit(context, parts, [x - 9, y - 9], 218, 138, 218 * this.hovered, 0, alpha);
+    const {width, height, margin, close, pressedY} = context.revision.layout.extras;
+    if (this.closing) this.drawClose(close[1], alpha);
+    const hovered = this.entries[this.hovered];
+    if (hovered) {
+      const [x, y] = hovered.at;
+      blit(context, parts, [x - margin, y - margin], width, height, ...hovered.lit, alpha);
     }
-    if (this.flashing) blit(context, parts, CLOSE_AREA, 37, 35, 1220, 36, this.flashAlpha);
+    if (this.flashing) this.drawClose(pressedY, this.flashAlpha);
   }
 }

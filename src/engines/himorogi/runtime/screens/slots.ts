@@ -97,6 +97,8 @@ export class SlotScreen extends PageScreen {
   private hovered = -1;
   private hoveredPage = -1;
   private closing = false;
+  /** A slot was chosen, and the question about it waits for the sound. */
+  private asking = false;
   private dialog: ConfirmDialog | null = null;
 
   private constructor(
@@ -146,6 +148,12 @@ export class SlotScreen extends PageScreen {
     const {context} = this;
     const {input} = context;
     if (this.dialog) return this.confirm(this.dialog, now);
+    if (this.asking) {
+      if (!context.soundEnded()) return null;
+      this.asking = false;
+      this.dialog = new ConfirmDialog(context);
+      return null;
+    }
     this.hovered = hoveredArea(input, SLOT_AREAS);
     const slot = slotNumber(this.page, this.hovered);
     // The quick slot is only written by the message window; empty slots cannot be loaded.
@@ -155,7 +163,15 @@ export class SlotScreen extends PageScreen {
     this.closing = input.inside(CLOSE_AREA);
     if (input.left) {
       input.clear();
-      if (this.hovered >= 0) this.dialog = new ConfirmDialog(context);
+      if (this.hovered >= 0) {
+        const {waitSound} = context.revision.layout.slotConfirm;
+        if (waitSound) {
+          context.play(waitSound);
+          this.asking = true;
+          return null;
+        }
+        this.dialog = new ConfirmDialog(context);
+      }
       if (this.hoveredPage >= 0) {
         context.play('sys_ok');
         context.wait(this.turnTo(this.hoveredPage));
@@ -181,8 +197,8 @@ export class SlotScreen extends PageScreen {
     const chosen = this.slots[this.hovered];
     this.hovered = -1;
     if (this.snapshot || !dialog.accepted || !chosen) return null;
-    // The restored scene appears below this screen while it fades out.
-    this.fadeAway();
+    // The restored scene appears below this screen while it fades out, unless black covers it.
+    if (!this.context.revision.layout.loadsBehindBlack) this.fadeAway();
     return {kind: 'restore', state: chosen.state};
   }
   private async save(index: number, snapshot: Snapshot): Promise<void> {

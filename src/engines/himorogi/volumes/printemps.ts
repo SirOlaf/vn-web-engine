@@ -109,6 +109,10 @@ export const PRINTEMPS: HimorogiRevision = {
   loopsAllMusic: true,
   extraHanging: '',
   asksQuickLoad: true,
+  fullChoices: false,
+  backlogSetsQuestion: false,
+  controlDisablesMenu: false,
+  recordsEachMovie: false,
   voices: ['suo', 'may', 'rik', 'ich', 'rin', 'ner', 'yuz', 'dal', 'eri'],
   gauge: [32, 64, 96, 112, 143, 159, 191, 223, 255],
   pictures: PICTURES,
@@ -128,12 +132,24 @@ export const PRINTEMPS: HimorogiRevision = {
       end: 5000,
     },
   },
-  startup: {
-    first: ['logo1.bmp', 'logo2.bmp', 'caution01.bmp'],
-    cleared: ['logo3.bmp', 'logo4.bmp', 'caution03.bmp', 'caution04.bmp'],
-    crossfade: 3000,
-  },
-  titleMusic: {first: 'bgm14', cleared: 'bgm15'},
+  openings: [
+    {
+      startup: {
+        pictures: ['logo1.bmp', 'logo2.bmp', 'caution01.bmp'],
+        crossfade: 3000,
+        ends: 'black',
+      },
+      music: 'bgm14',
+    },
+    {
+      startup: {
+        pictures: ['logo3.bmp', 'logo4.bmp', 'caution03.bmp', 'caution04.bmp'],
+        crossfade: 5000,
+        ends: 'white',
+      },
+      music: 'bgm15',
+    },
+  ],
   tracks: [
     'bgm01',
     'bgm01a',
@@ -181,7 +197,12 @@ export const PRINTEMPS: HimorogiRevision = {
     'c07sa99',
     'c08tm99',
   ],
-  unlocks: {extras: {any: [1]}, music: {all: [7]}, comics: {all: ENDINGS}},
+  unlocks: {
+    extras: {any: [1]},
+    music: {all: [7]},
+    voices: 'pictures',
+    comics: {all: ENDINGS},
+  },
   layout: {
     pageTop: 0,
     menu: {
@@ -216,6 +237,34 @@ export const PRINTEMPS: HimorogiRevision = {
       logoFade: 1800,
     },
     pressedExits: 'over',
+    characters: 'columns',
+    backlogWidth: 680,
+    loadsBehindBlack: false,
+    slotConfirm: {activeX: 0, closeX: 85},
+    extras: {
+      pages: (['graphics', 'music', 'voices', 'comics', 'endings'] as const).map((page, i) => ({
+        page,
+        at: [78 + 231 * i, 248],
+        lit: [218 * i, 0],
+      })),
+      width: 218,
+      height: 138,
+      margin: 9,
+      close: [1220, 0, 37, 35],
+      pressedY: 36,
+    },
+    comments: {
+      title: [0, 280, 117, 35],
+      close: [120, 280, 37, 35],
+      places: Array.from({length: 8}, (_, i) => [
+        231 * (i % 4) + 194,
+        180 * Math.floor(i / 4) + 158,
+      ]),
+      width: 200,
+      height: 120,
+      lit: {width: 218, height: 138, margin: 9},
+      mark: [170, 280],
+    },
     music: {tracksTop: 140, exitTop: 300, controlsTop: 376},
     endings: {perColumn: 4, inset: 0, exitTop: 200},
     comics: {
@@ -224,6 +273,11 @@ export const PRINTEMPS: HimorogiRevision = {
       tops: [237, 292, 347],
       perColumn: 3,
       marksOpen: false,
+      turns: [
+        [0, 160, 52, 26],
+        [52, 160, 52, 26],
+      ],
+      turnMargin: 0,
     },
   },
 };

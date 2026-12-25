@@ -56,8 +56,8 @@ export class ChoiceScreen {
     });
   }
 
-  /** Returns the option once its selection has been shown. */
-  update(input: HimorogiInput, now: number): number | null {
+  /** Returns the option once its selection has been shown, which `hurry` cuts short. */
+  update(input: HimorogiInput, now: number, hurry: boolean): number | null {
     if (!this.ready) {
       this.ready = true;
       return null;
@@ -67,7 +67,7 @@ export class ChoiceScreen {
         this.selected.started = now;
         this.selected.blinks++;
       }
-      return this.selected.blinks > 8 || input.control ? this.hovered : null;
+      return this.selected.blinks > 8 || input.control || hurry ? this.hovered : null;
     }
     const before = this.hovered;
     this.hovered = AREAS.findIndex((area, i) => i < this.texts.length && input.inside(area));

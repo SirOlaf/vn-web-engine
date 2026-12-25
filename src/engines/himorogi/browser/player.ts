@@ -55,7 +55,7 @@ export class HimorogiBrowserPlayer {
   readonly game: HimorogiGame;
   private readonly canvas: HTMLCanvasElement;
   private readonly movieCanvas: HTMLCanvasElement;
-  private readonly config = new HimorogiConfig();
+  private readonly config: HimorogiConfig;
   private readonly context = new AudioContext();
   private readonly frame: BrowserCanvas;
   private readonly audio: BrowserAudioTransport;
@@ -99,6 +99,7 @@ export class HimorogiBrowserPlayer {
       const {sampleRate, planes, frames} = await decodeVorbis(bytes);
       return {sampleRate, channels: [...planes], sampleCount: frames};
     }, this.context);
+    this.config = new HimorogiConfig(null, options.revision);
     this.game = new HimorogiGame(this.host(), options.revision, this.config);
     this.bindInput();
   }
@@ -119,6 +120,7 @@ export class HimorogiBrowserPlayer {
 
   private async load(): Promise<void> {
     this.config.restore(await this.options.saves.read(CONFIG_FILE));
+    if (this.abort.signal.aborted) return;
     await this.game.start();
   }
 
@@ -152,13 +154,22 @@ export class HimorogiBrowserPlayer {
       mincho: new CanvasGlyphRasterizer(document, [FACES.mincho]),
       gothic: new CanvasGlyphRasterizer(document, [FACES.gothic]),
     };
+    let pointerVisible = true;
     return {
       canvas: this.frame,
+      cursor: {
+        setVisible: (visible) => {
+          if (visible === pointerVisible) return;
+          pointerVisible = visible;
+          this.canvas.style.cursor = visible ? '' : 'none';
+        },
+      },
       display: this.options.display,
       loadImage: (path) => this.picture(path),
       decodeImage: (bytes) => this.decodeBitmap(bytes, 'image/bmp'),
       prefetchImage: (path) => void this.picture(path).catch(() => undefined),
       readScript: (name) => files.read(`script/${name}`),
+      readFile: (path) => files.read(path),
       createTextLayer: (width, height, face = 'mincho') =>
         new BrowserTextLayer(document, rasterizers[face], width, height),
       playSound: (path, loop, volume) => this.playSound(path, loop, volume),

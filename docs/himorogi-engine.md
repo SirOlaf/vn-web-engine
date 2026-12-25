@@ -59,7 +59,7 @@ complemented (`^ 0xFF`).
 Archives mount as directories named after them: `bgimage/`, `fgimage/`, `system/`,
 `bgm/`, `se/`, `voice/`, `script/`, `video/`. Images are BMP (24 or 32 bit) and PNG, audio
 is Ogg Vorbis, movies are MPEG-1 program streams. Hiver's `system/search%02dmask.msk` is a
-raw 1280-pixel-wide map with one region number per byte.
+raw map of the frame, 1280 pixels wide, with one region number per byte.
 
 ## Script format
 
@@ -129,8 +129,7 @@ the script; other modes wait.
 | 39, 41   | credits                                                    |
 | 40       | fade the message window                                    |
 
-Hiver renumbers the later modes: window fade is 41, credits are 40 and 42, investigation is
-36 and 37. Modes belong in a per-volume table, not in shared code.
+Hiver renumbers the later modes: window fade is 41, credits are 40 and 42, and an investigation is 37. Modes belong in a per-volume table, not in shared code.
 
 ## Opcodes
 
@@ -157,7 +156,7 @@ The counts are occurrences in Printemps, Été, Automne and Hiver scripts.
 | `21`    | 10 11 9 8       | Set clear flag `u8@2` and write the configuration file                                                     |
 | `3B`    | 1 2 2 4         | Jump to `u32@4` if clear flag `u8@2` is set                                                                |
 | `1E`    | 0 10 8 0        | Unlock extras entry `u8@3` in group `u8@2`                                                                 |
-| `57`    | 0 5 4 2         | Write the configuration file; later volumes first record whether the volume is finished                    |
+| `57`    | 0 5 4 2         | Write the configuration file; later volumes first record [whether the volume is finished](#screens-of-été) |
 | `B3`    | 1 5 4 3         | Start the credits; `u8@3` selects the version                                                              |
 | `3A`    | 0 0 4 3         | From Automne, `u8@2` is the ending whose [credits](#movies-and-credits) follow. Before, it has no effect   |
 | `B2`    | 1 1 1 2         | Play movie `u32@4 + 1`, unless movies are disabled. Ends a fast-forward until the opening has been seen    |
@@ -168,16 +167,16 @@ player has taken before.
 
 ### Text
 
-| Op   | Counts                  | Effect                                                                                                                                                |
-| ---- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0C` | 12869 10266 10990 10283 | Set the message number `u32@4`, the index into the read flags. Ends a fast-forward at an unread message unless the player allows skipping unread text |
-| `00` | 19884 15228 16592 15525 | Show a message and wait                                                                                                                               |
-| `3F` | 300 365 291 616         | Add a line to the backlog without showing it                                                                                                          |
-| `40` | 911 824 1350 1521       | `u8@2`: 0 hides and 1 shows the message window; 2 clears a second scene flag                                                                          |
-| `4C` | 21 38 45 34             | Clear the page                                                                                                                                        |
-| `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                               |
-| `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon                                                                                                          |
-| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, 1 a page of vertical text on `system/window1.png`; from Été, 2 only shows the buttons                   |
+| Op   | Counts                  | Effect                                                                                                                                                                     |
+| ---- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0C` | 12869 10266 10990 10283 | Set the message number `u32@4`, the index into the read flags. Ends a fast-forward at an unread message unless the player allows skipping unread text                      |
+| `00` | 19884 15228 16592 15525 | Show a message and wait                                                                                                                                                    |
+| `3F` | 300 365 291 616         | Add a line to the backlog without showing it                                                                                                                               |
+| `40` | 911 824 1350 1521       | `u8@2`: 0 hides and 1 shows the message window; 2 clears a second scene flag                                                                                               |
+| `4C` | 21 38 45 34             | Clear the page                                                                                                                                                             |
+| `4D` | 32 63 64 45             | Fade the message window over `u32@4` ms; `u8@3` is 1 to show, 0 to hide                                                                                                    |
+| `54` | 110 19 33 300           | Wait for a click; `u8@3` shows the wait icon. In Hiver, 2 also lets the player use the [message window](#screens-of-hiver)                                                 |
+| `B6` | 6 10 12 23              | Select window `u8@2`: 0 is the normal window, 1 a page of vertical text on `system/window1.png`; from Été, 2 only shows the buttons, without the one that hides the window |
 
 A message starting with `81 94` (`＃`) is not shown. The rest of it becomes the speaker's
 name for the next message or backlog line. That line also takes the voice name.
@@ -234,7 +233,8 @@ There are ten sprite slots, drawn in slot order.
 There are two sound effect channels. The percentages multiply the player's volume setting and change
 linearly. `23` returns the music to 100 percent and `29` channel 1. `BB` to `BE` do nothing without a
 sound on their channel, and `BB` also when the setting is 0 (`0x1001EE80` of Été). Loading and the end of
-a fast-forward play channel 1 without its percentage (`0x10029320`); Hiver applies it (`0x1002DDC0`).
+a fast-forward play channel 1 without its percentage (`0x10029320`); Hiver applies it (`0x1002DDC0`). Hiver
+also remembers for each channel whether its sound loops, and plays only those sounds again that do.
 
 When a fast-forward ends at a message or a choice, `0x10028F80` plays the last BGM and the last
 sound of channel 1 again. In Printemps it loops that sound whatever its `u8@3` was. `BA` and an
@@ -245,10 +245,30 @@ and `51` (**Checked**).
 ### Investigation
 
 Only Hiver's scripts use these: `5D 5E 5F 60 61 8B`. The player examines a scene using a
-`.msk` region map, and the script branches on the region (`60` is a jump table) and on what
-has been examined (`5F` tests and `61` sets). Every `Script.dll` contains handlers, but
-Hiver's versions of `5D 5E 62 63 8B` are substantially different, so earlier volumes are not
-evidence for them.
+`.msk` region map, and a script tells what there is to see.
+
+| Op   | Effect                                                                         |
+| ---- | ------------------------------------------------------------------------------ |
+| `5D` | Examine the scene with the mask `u8@2`                                         |
+| `8B` | Go on examining it                                                             |
+| `5E` | Leave the investigation: forget the mask and what was examined                 |
+| `60` | Jump to the entry of the examined region in a table of `u32` from byte 4       |
+| `61` | Set the value of region `u8@2` to `u8@3`. There are 20 of them, counted from 0 |
+| `5F` | Jump to `u32@4` if the value of region `u8@2` is `u8@3`                        |
+
+Mode 37 (`0x1002FDE0` of Hiver) shows the scene with the buttons of the message window, of which those that
+hide it and that fast-forward do nothing. Between rows 16 and 700, a picture from `system/search_p.png` replaces the pointer and
+lights up over a region. A click there loads the script of the mask from a table at `0x100790F4`, which begins
+with `60` and ends with `8B`. Regions count from 1 in the map, where 0 is nothing.
+
+Saves can be made here. Every `Script.dll` contains handlers for these opcodes, but Hiver's versions of
+`5D 5E 62 63 8B` are substantially different, so earlier volumes are not evidence for them.
+
+### Flash
+
+`83` covers the whole frame, including the message window, with a colour that comes and goes. Control, the
+wheel and skip mode end half a flash at a time. The switch against shaking turns flashes off as well, but the
+setting that skips effects does not (`0x1002FBE0` of Hiver).
 
 ### Unused or without effect
 
@@ -369,6 +389,14 @@ Automne uses the same pictures with these times, and stays white for 1 s at the 
 | Background changes    | 2 s           |                                                                 |
 | Last page stays, ends | 10 s, 5 s     | 10 s, 4.5 s                                                     |
 
+Hiver's main credits scroll (`0x10016AD0` of Hiver, mode 40): `credit01_ge.png` to `credit04_ge.png` follow
+one another upwards at x 68, 2768 pixels in 39 s, over six backgrounds that change behind white. The names
+stay in front of the white. `credit20_ge.png` appears over the last background. Version 3 shows 17 pages over
+one background as before, and here a page fades out faster than it fades in.
+
+Hiver also remembers every movie as seen, instead of only the opening. A movie ends a fast-forward until it has
+been seen, and counts as seen when movies are disabled. Once clear flag 4 is set, `op2.mpg` replaces the opening.
+
 ## Text
 
 The normal font is ＭＳ 明朝 at 26 pixels and the vertical font is `@ＭＳ 明朝` at 24. Glyphs
@@ -419,14 +447,13 @@ are among them, and scenes of up to 72 lines. The engine tests the number of the
 passes them once that one has been read.
 
 The lily gauge shows variable 100, in nine steps at 32, 64, 96, 112, 143, 159, 191, 223 and 255 in
-Printemps, Été and Automne.
+all volumes.
 
 ## Screens
 
 These are from Printemps. The files in `src/engines/himorogi/runtime/screens/` hold the areas, picture
 offsets and durations of each screen, and name its handler; those that differ between volumes are in
-`src/engines/himorogi/volumes/`. The pictures were compared with those of the originals of Printemps,
-Été and Automne (**Checked**).
+`src/engines/himorogi/volumes/`. The pictures were compared with those of the originals (**Checked**).
 
 | Screen                    | Handler      | Pictures                                  |
 | ------------------------- | ------------ | ----------------------------------------- |
@@ -504,6 +531,29 @@ The screens are those of Été with other pictures. What works differently:
   stands still until the crossfade ends, and the left button or Control ends it at once. Both
   bubbles stay for 0.8 s instead of 1.2 s.
 
+### Screens of Hiver
+
+The screens are those of Automne with other pictures. What works differently:
+
+- **Finished volume**: `57` names how it is finished in `u8@2`, and byte 210 of the configuration takes that
+  value. 1 and 2 each have their own sequence before the title and their own title pictures and music.
+- **Sequence before the title**: once the volume is finished, pictures appear out of white and stay for a while
+  or until a voice has spoken (`0x1000F970` and `0x10010B30`). A click or Control passes the sequence after it
+  was watched to its end, which byte 211 of the configuration records.
+- **Title**: the extras need clear flag 4.
+- **Extras**: six pages. Pictures need flag 4, music flag 3, movies flag 1, voices flags 1 to 8, and comics
+  every picture. The endings need any of flags 1 to 4.
+- **Movies**: two of them can be played (`0x100397D0`). Black covers the page for 2 s before and leaves it for 1 s
+  afterwards.
+- **Volumes of the characters**: flag 0 of `36` reveals two more. Until then they follow the last volume, which is
+  for everyone else, and the page has another picture. Each row holds two characters. The line for everyone else is
+  one of three.
+- **Loading**: black covers the screen for 1 s and leaves the loaded scene for 1 s (`0x10030850`). A chosen slot is
+  heard before the question about it appears.
+- **Message window**: Control disables its buttons outside choices and investigations. In a choice, the buttons for
+  skip and auto mode switch the modes, Space hides the window, and screens that are opened there leave both modes on.
+  A wait of `54` with 2 lets the player use the buttons, the backlog and saves.
+
 ## Audio
 
 Volume `v` from 0 to 100 is `max(-10000, 2000 * log10(v / 100))` hundredths of a decibel.
@@ -578,6 +628,18 @@ both directions). The block contains more than that of Printemps:
 | `0x3151D` | u8        | number of choices taken                                                     |
 | `0x31520` | mixed[64] | the choices taken: an array for every field, without movements and backlogs |
 
+Hiver's block has more fields after the names of the sound effects, which move the ones behind them. `SAVE` in
+`volumes/hiver.ts` has all places (`0x1001A120` of Hiver):
+
+| Offset    | Type      | Content                                                     |
+| --------- | --------- | ----------------------------------------------------------- |
+| `0x312F1` | u8[2]     | the effect channels loop                                    |
+| `0x312F3` | u8[23]    | mask, examined region, an unused flag, and 20 region values |
+| `0x70B78` | u8[64][2] | the effect channels loop, for the choices taken             |
+
+Its flag for a solid background is 2 for white and 1 for any other colour, which returns as black. Saves can also
+be made in modes 18 and 37.
+
 A movement that was running starts over when it is loaded.
 
 `save/config.dat` is 68,308 bytes in every volume. For Printemps:
@@ -605,6 +667,9 @@ A movement that was running starts over when it is loaded.
 | 68260      | u32        | slot saved last, plus one                            |
 | 68264      | u8[]       | flags set by `36`                                    |
 
+Byte 211 of Hiver is 2 once the sequence before the title was watched. The clear, CG, choice, read and movie flags
+are all one byte further on there.
+
 ## Differences between volumes
 
 About four fifths of Été's non-library `Script.dll` code matches Printemps at instruction
@@ -617,9 +682,9 @@ level. Handler changes that alter behaviour:
 - **Automne**: `BF` and `C0`; `3A` names the ending of the credits; the condition in `57`; two more
   characters that may follow a full line; quick loading without a question. `C1`, which no script uses,
   sets `state+1028`. The other handlers are equivalent to those of Été.
-- **Hiver**: investigation; two more voice characters; the loop flag of each sound effect channel is kept;
-  each movie remembered as seen; choices are passed over in replay mode 3 (`scene+432`);
-  `57` takes an argument.
+- **Hiver**: investigations; `83`; two more voice characters; the loop flag of each sound effect channel is
+  kept; `54` lets the player use the message window; `3F` sets the text that `1C` shows as the question; each movie
+  is remembered as seen; `57` takes an argument; the main credits scroll; saves are loaded behind black.
 
 ## Implementation boundaries
 
@@ -636,6 +701,4 @@ Existing shared code covers BMP, PNG, Ogg Vorbis, MPEG-1, CP932 and GDI vertical
 
 - The visible meaning of the second scene flag (`scene+459`, `scene+460`).
 - The exact behaviour of easing 0 and the shake styles beside the running game.
-- Hiver's investigation handlers and the notebook, which need their own analysis.
-- The menu and extras screens of Hiver.
-- The save layout of Hiver.
+- The notebook of mode 9, which needs its own analysis.

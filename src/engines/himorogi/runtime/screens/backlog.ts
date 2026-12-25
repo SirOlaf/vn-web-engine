@@ -4,6 +4,7 @@ import type {HimorogiImage, HimorogiTextLayer} from '../host.js';
 import {layoutLine, MessageLayout, optionStart, RUBY_SIZE} from '../text-layout.js';
 import {
   blit,
+  blitWhole,
   hoveredArea,
   PageScreen,
   screenPictures,
@@ -48,7 +49,8 @@ export class BacklogScreen extends PageScreen {
   ) {
     super(context, base, 1000, 1000);
     this.lines = backlog.lines;
-    this.rows = Array.from({length: ROWS}, () => context.host.createTextLayer(680, ROW_HEIGHT));
+    const width = context.revision.layout.backlogWidth;
+    this.rows = Array.from({length: ROWS}, () => context.host.createTextLayer(width, ROW_HEIGHT));
     this.ruby = context.host.createTextLayer(1280, 720);
     // The message on screen is left out.
     this.top = this.lastTop;
@@ -128,7 +130,7 @@ export class BacklogScreen extends PageScreen {
       blit(context, parts, SCROLL_AREAS[this.hovered]!, 27, 27, 0, 27 * this.hovered, alpha);
     if (this.closing) blit(context, parts, CLOSE_AREA, 37, 35, 30, 60, alpha);
     this.rows.forEach((layer, row) => {
-      blit(context, layer, [ROW_X, ROW_Y + ROW_HEIGHT * row], 680, ROW_HEIGHT, 0, 0, alpha);
+      blitWhole(context, layer, ROW_X, ROW_Y + ROW_HEIGHT * row, alpha);
       if (!this.lines[this.top + row]?.voice) return;
       blit(context, parts, VOICE_AREAS[row]!, 30, 30, 30, 0, alpha);
       // The lit picture only has the middle of the button.
