@@ -38,7 +38,8 @@ open `/tests/browser/rscript-dom-text.html` on the development server above and
 expect PASS. No game installation is needed.
 
 `himorogi-dom-text.html` checks the selectable text of Himorogi on its own canvas and text layers, with
-generated text: placement, reveal, what covers text, input over it, the reader's style and vertical columns.
+generated text: placement, reveal, what covers text, input over it and beside short lines,
+the reader's style and vertical columns.
 Open `/tests/browser/himorogi-dom-text.html` on the same server and expect PASS.
 
 `draw-list.html` exercises the reusable Canvas sprite backend: seven pixel checks for RGB modulation, opacity, source cropping, invalidation and clearing. Copy it to `dist/draw-list-test.html` and open that page through the existing development server.

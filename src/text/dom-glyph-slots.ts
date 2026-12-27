@@ -17,7 +17,8 @@ interface InkHighlights {
 /**
  * Layout rules the text elements depend on, installed once per document: empty geometry
  * floated beside the text keeps native (or reflowed) visual rows out of the continuous Text
- * node.
+ * node. A hit shape leaves the blank ends of short lines to what is below the text, except
+ * while a press that began on text may still extend its selection over them.
  */
 const layoutRules = `
 .game-glyph-slots [data-game-text]::before {
@@ -31,6 +32,12 @@ const layoutRules = `
 }
 .game-glyph-slots [data-game-text].vertical-game-text::before {
   content: none;
+}
+.game-glyph-slots [data-game-text] {
+  clip-path: var(--text-hit-shape, none);
+}
+.game-glyph-slots:active [data-game-text] {
+  clip-path: none;
 }`;
 const installedLayout = new WeakSet<Document>();
 function installLayoutRules(): void {
@@ -103,6 +110,42 @@ export function reflowTextRows(
   return lines;
 }
 
+/** Far enough outside a text element to cut nothing on that side. */
+const OUTSIDE = 9999;
+
+/**
+ * A clip that ends every row at its right edge. `ink` is how far glyphs pass their row above and
+ * below; where two rows meet, the longer one keeps it.
+ */
+export function rowHitShape(edges: readonly number[], pitch: number, ink: number): string {
+  const points = edges.flatMap((edge, row) => {
+    const border = (at: number, other: number | undefined, outwards: number) =>
+      other === undefined
+        ? outwards * OUTSIDE
+        : at * pitch + (edge > other ? outwards : -outwards) * ink;
+    return [
+      `${edge}px ${border(row, edges[row - 1], -1)}px`,
+      `${edge}px ${border(row + 1, edges[row + 1], 1)}px`,
+    ];
+  });
+  return `polygon(${-OUTSIDE}px ${-OUTSIDE}px,${points.join(',')},${-OUTSIDE}px ${OUTSIDE}px)`;
+}
+
+/** The same for columns from right to left, which share the width of the element. */
+export function columnHitShape(edges: readonly number[], ink: number): string {
+  const points = edges.flatMap((edge, column) => {
+    const border = (at: number, other: number | undefined, outwards: number) =>
+      other === undefined
+        ? `${-outwards * OUTSIDE}px`
+        : `calc(${100 - (100 * at) / edges.length}% - ${(edge > other ? outwards : -outwards) * ink}px)`;
+    return [
+      `${border(column, edges[column - 1], -1)} ${edge}px`,
+      `${border(column + 1, edges[column + 1], 1)} ${edge}px`,
+    ];
+  });
+  return `polygon(${OUTSIDE}px ${-OUTSIDE}px,${points.join(',')},${-OUTSIDE}px ${-OUTSIDE}px)`;
+}
+
 export interface DomGlyphSlotsOptions {
   /**
    * The game keeps drawing its glyphs and the text is transparent over them, for selection
@@ -111,6 +154,8 @@ export interface DomGlyphSlotsOptions {
   readonly overlay?: boolean;
   /** Every slot is a paragraph, which copying puts on a line of its own. */
   readonly paragraphs?: boolean;
+  /** The blank ends of short lines take no input, which reaches what is below the text. */
+  readonly trimLines?: boolean;
 }
 
 /** One light-DOM Text node per slot. Raster adapters preserve native line
@@ -168,9 +213,11 @@ export class DomGlyphSlots {
   };
   private readonly overlay: boolean;
   private readonly paragraphs: boolean;
+  private readonly trimLines: boolean;
   constructor(parent: HTMLElement, options: DomGlyphSlotsOptions = {}) {
     this.overlay = options.overlay ?? false;
     this.paragraphs = options.paragraphs ?? false;
+    this.trimLines = options.trimLines ?? false;
     installLayoutRules();
     this.element.className = 'game-glyph-slots';
     this.element.style.cssText =
@@ -598,6 +645,25 @@ export class DomGlyphSlots {
       text.style.filter = '';
       text.style.opacity = overlay ? '1' : String(Math.min(255, content.alpha) / 255);
     }
+    // Reader rules can move lines in ways that are not measured, and the shape would cut them.
+    if (this.trimLines && lines > 1 && !rules)
+      text.style.setProperty(
+        '--text-hit-shape',
+        slot.vertical
+          ? columnHitShape(
+              // Upright characters advance by the font size, also where a font has them narrower.
+              widths.map(
+                (width, line) =>
+                  Math.max(width, Array.from(fullLines[line]!).length * size) + allowance,
+              ),
+              Math.max(0, (size - content.size) / 2),
+            )
+          : rowHitShape(
+              widths.map((width, line) => width + (line === 0 ? indent : 0) + allowance),
+              lineHeight,
+              Math.max(0, (area - lineHeight) / 2),
+            ),
+      );
     // Reader CSS is applied last so that it overrides every computed declaration.
     if (document.getSelection()?.containsNode(node, true) || nodes.highlights.length)
       this.queueSelection();

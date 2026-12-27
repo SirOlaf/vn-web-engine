@@ -187,5 +187,8 @@ save slots. Lines that a scene shows as pictures have no characters.
 - A click on text does nothing, except on a choice or a save slot (`game-text-button`), where it goes to the game
   unless it selected something. The pointer over the text still lights up a choice. A press on the canvas that ends
   over text is not such a click.
+- The blank space after a line that is shorter than the longest of its paragraph belongs to the game: a click there
+  continues, and a selection cannot begin there, but one that began on text can pass over it. The same goes for the
+  space below a short column. With **Additional CSS**, which can move lines, it belongs to the text.
 - With a custom style, the canvas draws no text layers. The pictures in saves keep the text.
 - Control does not skip while text is selected.

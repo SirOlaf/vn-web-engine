@@ -51,6 +51,7 @@ export class HimorogiDomText {
       text: () => textSlots(canvas.texts()),
       hideText: (hidden) => (canvas.hidesText = hidden),
       paragraphs: true,
+      trimLines: true,
     });
     parent.addEventListener(
       'pointerdown',

@@ -22,6 +22,8 @@ export interface DomTextOverlayOptions {
   text(): Iterable<ShownSlot>;
   /** Every slot is a paragraph, which copying puts on a line of its own. */
   readonly paragraphs?: boolean;
+  /** The blank ends of short lines belong to the canvas. */
+  readonly trimLines?: boolean;
   /** Stops the canvas drawing text while styled browser text presents it. */
   hideText(hidden: boolean): void;
   /** Input over the text that belongs to the game. */
@@ -46,7 +48,8 @@ export class DomTextOverlay {
 
   constructor(private readonly options: DomTextOverlayOptions) {
     const {parent, canvas, width, height} = options;
-    this.slots = new DomGlyphSlots(parent, {overlay: true, paragraphs: options.paragraphs});
+    const {paragraphs, trimLines} = options;
+    this.slots = new DomGlyphSlots(parent, {overlay: true, paragraphs, trimLines});
     this.slots.setSize(width, height);
     this.element.hidden = true;
     this.resize = new ResizeObserver(() => this.relayout());

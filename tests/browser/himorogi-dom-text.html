@@ -229,6 +229,65 @@
     ])
       near(100 * dimmed.opacity(x, y), 100 * (55 / 255), `Dimmed at ${x},${y}`);
 
+    // The blank end of a short line belongs to the canvas, until a press on the text may select over it.
+    message.clear();
+    write(message, `${'長'.repeat(22)}短い`);
+    const beside = (span, line, column, vertical = false) => {
+      const {left, top, width, height} = characters(span, 0, 1);
+      const pitch = 21;
+      const x = left + width / 2 + (vertical ? -line * pitch : column * width);
+      const y = top + height / 2 + (vertical ? column * height : line * pitch);
+      return document.elementFromPoint(x, y);
+    };
+    const trimmed = (what) => {
+      const [span] = spans();
+      const rows = new Set(
+        [...span.firstChild.data].map((_, i) => Math.round(characters(span, i, i + 1).top)),
+      );
+      assert(rows.size === 2, `${what}: ${rows.size} lines`);
+      assert(beside(span, 0, 0) === span && beside(span, 0, 15) === span, `${what}: long line`);
+      assert(beside(span, 1, 1) === span, `${what}: short line`);
+      assert(beside(span, 1, 8) === canvas.element, `${what}: the blank end is text`);
+    };
+    document.querySelector('#stage').scrollIntoView();
+    frame();
+    trimmed('Overlay');
+    for (const layout of ['fit', 'natural']) {
+      setDomTextStyle({enabled: true, layout});
+      frame();
+      trimmed(layout);
+    }
+    setDomTextStyle({enabled: false, layout: 'fit'});
+    const tall = new BrowserTextLayer(document, rasterizer, 1280, 720);
+    write(tall, `${'縦'.repeat(24)}短い`, {x: 1200, top: 48});
+    canvas.fill(0);
+    whole(tall, 0, 0);
+    layer.update();
+    const [upright] = spans();
+    assert(beside(upright, 0, 20, true) === upright, 'Long column');
+    assert(beside(upright, 1, 1, true) === upright, 'Short column');
+    assert(beside(upright, 1, 8, true) === canvas.element, 'The blank end of a column is text');
+    // Kana of a proportional font are narrower than they are high.
+    tall.clear();
+    write(tall, `${'り'.repeat(22)}りりり`, {x: 1200, top: 48});
+    for (const layout of ['fit', 'natural']) {
+      setDomTextStyle({enabled: true, layout, family: '"Yu Gothic UI", "MS PGothic"'});
+      canvas.fill(0);
+      whole(tall, 0, 0);
+      layer.update();
+      const [span] = spans();
+      const {length} = span.firstChild.data;
+      for (let i = 0; i < length; i++) {
+        if (span.firstChild.data[i] === '\n') continue;
+        const {left, width, bottom} = characters(span, i, i + 1);
+        const hit = document.elementFromPoint(left + width / 2, bottom - 1);
+        assert(hit === span, `${layout}: character ${i} of a column is cut`);
+      }
+    }
+    setDomTextStyle({enabled: false, layout: 'fit', family: ''});
+    message.clear();
+    write(message, 'これは文章です。あ');
+
     // The reader's style takes the place of the glyphs, which saves keep.
     const lit = (pixels) => pixels.some((value, i) => i % 4 !== 3 && value > 40);
     const drawn = () => lit(canvas.element.getContext('2d').getImageData(340, 572, 300, 40).data);
@@ -272,7 +331,7 @@
     assert(!layer.element.querySelector('[data-game-text]'), 'Text left when turned off');
     layer.dispose();
     status.textContent =
-      'PASS: placement, reveal, clicks on buttons only, taps, focus, dialogs, crossfades, wheel, right button, selection, covered text, fades, movies, reader style, pictures of saves, vertical columns, cleanup.';
+      'PASS: placement, reveal, clicks on buttons only, taps, blank line ends, focus, dialogs, crossfades, wheel, right button, selection, covered text, fades, movies, reader style, pictures of saves, vertical columns, cleanup.';
   } catch (error) {
     status.textContent = `FAIL: ${error.message}`;
     console.error(error);
