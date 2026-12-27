@@ -187,11 +187,26 @@
       span().textContent.includes('!!') && !span().textContent.includes('‼'),
       'Horizontal pairs changed',
     );
+    // Text that starts anew is invisible at first, and gives the focus back.
+    const game = document.querySelector('canvas');
+    game.tabIndex = 0;
+    span().focus();
+    layer.update();
+    assert(document.activeElement === span(), 'Text lost the focus');
+    page.bakedText = columns(1).map((g) => ({...g, opacity: 0}));
+    layer.update();
+    assert(document.activeElement === game, 'Keys do not reach the game');
+    page.bakedText = columns(2);
+    layer.update();
+    selection.selectAllChildren(span());
+    assert(layer.selected, 'No selection');
+    game.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+    assert(!layer.selected, 'A press on the canvas leaves the selection');
     layer.setEnabled(false, root);
     assert(!layer.element.querySelector('[data-game-text]'), 'Disabled layer retained text');
     layer.dispose();
     status.textContent =
-      'PASS: reveal anchor, 17 columns, clipping, blank columns, stable text node, copy, transparent overlay, larger natural text, horizontal text, upright punctuation, ASCII pair copying, cleanup.';
+      'PASS: reveal anchor, 17 columns, clipping, blank columns, stable text node, copy, transparent overlay, larger natural text, horizontal text, upright punctuation, ASCII pair copying, focus, selection, cleanup.';
   } catch (error) {
     status.textContent = `FAIL: ${error.message}`;
     console.error(error);

@@ -1,0 +1,339 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Himorogi DOM text regression</title>
+<style>
+  #stage {
+    position: relative;
+    width: 640px;
+    height: 360px;
+  }
+  canvas {
+    display: block;
+    width: 640px;
+    height: 360px;
+  }
+</style>
+<p id="status">Running synthetic Himorogi text checks…</p>
+<div id="stage"><canvas width="1280" height="720" tabindex="0"></canvas></div>
+<script type="module">
+  import {
+    BrowserCanvas,
+    BrowserPicture,
+    BrowserTextLayer,
+  } from '../../dist/engines/himorogi/browser/canvas.js';
+  import {HimorogiDomText} from '../../dist/engines/himorogi/browser/dom-text.js';
+  import {MessageLayout} from '../../dist/engines/himorogi/runtime/text-layout.js';
+  import {CanvasGlyphRasterizer} from '../../dist/text/browser-gdi-glyphs.js';
+  import {encodeCp932} from '../../dist/text/cp932.js';
+  import {setDomTextStyle} from '../../dist/text/dom-text-style.js';
+
+  const status = document.querySelector('#status');
+  try {
+    const assert = (ok, message) => {
+      if (!ok) throw Error(message);
+    };
+    const canvas = new BrowserCanvas(document.querySelector('canvas'));
+    const calls = [];
+    const layer = new HimorogiDomText({
+      document,
+      parent: document.querySelector('#stage'),
+      canvas,
+      move: ({clientX}) => calls.push(`move ${clientX}`),
+      click: () => calls.push('click'),
+      release: () => calls.push('release'),
+      wheel: (up) => calls.push(up ? 'up' : 'down'),
+      cancel: () => calls.push('cancel'),
+    });
+    const rasterizer = new CanvasGlyphRasterizer(document, ['ＭＳ 明朝']);
+    const write = (into, text, page) => {
+      for (const glyph of new MessageLayout(encodeCp932(text), '', page).rest())
+        into.add(glyph, 0xffffff);
+    };
+    /** A picture whose left half is opaque. */
+    const half = document.createElement('canvas');
+    half.width = 1280;
+    half.height = 720;
+    half.getContext('2d').fillRect(0, 0, 640, 720);
+    const picture = new BrowserPicture(half);
+    const message = new BrowserTextLayer(document, rasterizer, 640, 200),
+      option = new BrowserTextLayer(document, rasterizer, 908, 26, true);
+    write(message, 'これは文章です。');
+    write(option, 'はい');
+    const whole = (image, x, y, alpha) =>
+      canvas.draw(image, x, y, image.width, image.height, 0, 0, image.width, image.height, alpha);
+    const frame = (...over) => {
+      canvas.fill(0);
+      whole(message, 340, 572);
+      whole(option, 700, 200);
+      for (const draw of over) draw();
+      layer.update();
+    };
+    const spans = () =>
+      [...layer.element.querySelectorAll('[data-game-text]')].filter(
+        (span) => !span.parentElement.hidden,
+      );
+    const texts = () => spans().map((span) => span.textContent.trim());
+    const near = (actual, expected, what) =>
+      assert(Math.abs(actual - expected) < 1.5, `${what}: ${actual}, expected ${expected}`);
+
+    frame();
+    assert(!spans().length, 'Text shown while turned off');
+    layer.setEnabled(true);
+    frame();
+    assert(texts().join() === 'これは文章です。,はい', `Text: ${texts()}`);
+    const stage = canvas.element.getBoundingClientRect();
+    const characters = (span, from, to) => {
+      const range = document.createRange();
+      range.setStart(span.firstChild, from);
+      range.setEnd(span.firstChild, to);
+      return range.getBoundingClientRect();
+    };
+    const first = characters(spans()[0], 0, 1);
+    near(first.left - stage.left, 170, 'First character');
+    near(first.width, 13, 'Character width');
+    near(first.top + first.height / 2 - stage.top, (572 + 13) / 2, 'Line');
+    assert(getComputedStyle(spans()[0]).color === 'rgba(0, 0, 0, 0)', 'The overlay is visible');
+
+    // The same text stays the same node, and more of it is added to that node.
+    const node = spans()[0].firstChild;
+    frame();
+    message.clear();
+    write(message, 'これは文章です。あ');
+    frame();
+    assert(spans()[0].firstChild === node && node.data.endsWith('あ'), 'Text node replaced');
+
+    // Input. Only a click on a button passes, and none that selects.
+    const send = (target, type, more) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {bubbles: true, cancelable: true, pointerType: 'mouse', ...more}),
+      );
+    const tap = (target, more) => {
+      send(target, 'pointerdown', more);
+      send(target, 'pointerup', more);
+      send(target, 'click', more);
+      const taken = calls.filter((call) => call !== 'release');
+      calls.length = 0;
+      calls.push(...taken);
+    };
+    tap(spans()[0]);
+    assert(!calls.length, 'A click on a message reached the game');
+    send(spans()[1], 'pointermove', {clientX: 5});
+    tap(spans()[1]);
+    spans()[0].dispatchEvent(new WheelEvent('wheel', {bubbles: true, deltaY: -100}));
+    send(spans()[0], 'contextmenu');
+    assert(calls.join() === 'move 5,move 0,click,up,cancel', `Input: ${calls}`);
+    calls.length = 0;
+    // A finger is where it taps, without having moved there.
+    tap(spans()[1], {clientX: 9, pointerType: 'touch'});
+    assert(calls.join() === 'move 9,click', `Tap: ${calls}`);
+    calls.length = 0;
+    // The press selects something. Pressing what is already selected is a click like any other.
+    const selection = document.getSelection();
+    send(spans()[1], 'pointerdown');
+    selection.selectAllChildren(spans()[1]);
+    assert(layer.selected, 'No selection');
+    send(spans()[1], 'click');
+    assert(!calls.length, 'Selecting text pressed the button');
+    tap(spans()[1]);
+    assert(calls.join() === 'move 0,click', `Selected button: ${calls}`);
+    calls.length = 0;
+    // The menu stays with a selection, but not with one that asking for the menu made.
+    send(spans()[1], 'pointerdown', {button: 2});
+    send(spans()[1], 'contextmenu', {button: 2});
+    assert(!calls.length && layer.selected, 'No menu for a selection');
+    send(canvas.element, 'pointerdown');
+    assert(!layer.selected, 'The selection stays');
+    send(spans()[1], 'pointerdown', {button: 2});
+    selection.selectAllChildren(spans()[1]);
+    send(spans()[1], 'contextmenu', {button: 2});
+    assert(calls.join() === 'cancel' && !layer.selected, 'The menu took the right button');
+    calls.length = 0;
+    // A press on the canvas that ends over text which has appeared is no click on it.
+    send(canvas.element, 'pointerdown');
+    send(spans()[1], 'click', {detail: 1});
+    assert(!calls.length, 'A press on the canvas chose something');
+    spans()[1].click();
+    assert(calls.join() === 'move 0,click', `Click without a press: ${calls}`);
+    calls.length = 0;
+
+    // Copying keeps texts apart that belong to different paragraphs, and joins their columns.
+    const copied = () => {
+      const event = new Event('copy', {bubbles: true, cancelable: true});
+      let text;
+      event.clipboardData = {setData: (_, value) => (text = value), getData: () => text ?? ''};
+      document.dispatchEvent(event);
+      return text;
+    };
+    selection.setBaseAndExtent(spans()[0].firstChild, 3, spans()[1].firstChild, 1);
+    assert(copied() === '文章です。あ\nは', `Copied: ${copied()}`);
+    selection.setBaseAndExtent(spans()[0].firstChild, 3, spans()[0].firstChild, 5);
+    assert(copied() === undefined, 'A part of a line needs no help');
+    // Another text takes the place of what is selected, also when it begins alike.
+    message.clear();
+    write(message, 'これも文章です。');
+    frame();
+    assert(!layer.selected, 'A selection outlasts its text');
+    message.clear();
+    write(message, 'これは文章です。あ');
+    frame();
+
+    // Text with the focus gives it back to the canvas when it goes.
+    spans()[0].focus();
+    assert(document.activeElement === spans()[0], 'Text cannot have the focus');
+    frame();
+    assert(document.activeElement === spans()[0], 'Text lost the focus');
+    message.clear();
+    frame();
+    assert(document.activeElement === canvas.element, 'Keys do not reach the game');
+    write(message, 'これは文章です。あ');
+
+    // What covers text hides it: here the message, but not the option.
+    frame(() => whole(picture, 0, 0));
+    assert(texts().join() === 'はい', `Covered: ${texts()}`);
+    frame(() => whole(picture, 0, 0, 100));
+    assert(texts().length === 2, 'A picture that is still transparent hides text');
+    const passive = () => spans().filter((span) => span.parentElement.inert).length;
+    assert(passive() === 0, 'Text that is a little dimmed cannot be selected');
+    frame(() => canvas.draw(picture, 400, 560, 300, 80, 0, 0, 640, 720));
+    assert(texts().length === 2 && passive() === 1, 'Text takes the clicks of a dialog');
+    frame(() => canvas.fill(0xffffff, 255));
+    assert(!spans().length, 'Text above a full colour');
+    frame(() => canvas.drawCaptured(255));
+    assert(!spans().length, 'Text above the last frame');
+    // A crossfade leaves text alone that both frames have.
+    frame();
+    canvas.capture();
+    message.clear();
+    write(message, '新しい');
+    frame(() => canvas.drawCaptured(200));
+    assert(texts().length === 2 && passive() === 1, 'A crossfade dims the wrong text');
+    frame(() => canvas.drawCaptured(255));
+    assert(texts().join() === 'はい', `Both frames: ${texts()}`);
+    message.clear();
+    write(message, 'これは文章です。あ');
+    frame();
+    canvas.forgetText();
+    layer.update();
+    assert(!spans().length, 'Text above a movie');
+
+    // A few pixels of a picture that dim the whole frame dim its edges as well.
+    canvas.fill(0);
+    whole(message, 340, 0);
+    canvas.draw(picture, 0, 0, 1280, 720, 578, 0, 62, 62, 200);
+    layer.update();
+    const dimmed = [...canvas.texts()][0];
+    for (const [x, y] of [
+      [0, 0],
+      [340, 10],
+      [1279, 719],
+    ])
+      near(100 * dimmed.opacity(x, y), 100 * (55 / 255), `Dimmed at ${x},${y}`);
+
+    // The blank end of a short line belongs to the canvas, until a press on the text may select over it.
+    message.clear();
+    write(message, `${'長'.repeat(22)}短い`);
+    const beside = (span, line, column, vertical = false) => {
+      const {left, top, width, height} = characters(span, 0, 1);
+      const pitch = 21;
+      const x = left + width / 2 + (vertical ? -line * pitch : column * width);
+      const y = top + height / 2 + (vertical ? column * height : line * pitch);
+      return document.elementFromPoint(x, y);
+    };
+    const trimmed = (what) => {
+      const [span] = spans();
+      const rows = new Set(
+        [...span.firstChild.data].map((_, i) => Math.round(characters(span, i, i + 1).top)),
+      );
+      assert(rows.size === 2, `${what}: ${rows.size} lines`);
+      assert(beside(span, 0, 0) === span && beside(span, 0, 15) === span, `${what}: long line`);
+      assert(beside(span, 1, 1) === span, `${what}: short line`);
+      assert(beside(span, 1, 8) === canvas.element, `${what}: the blank end is text`);
+    };
+    document.querySelector('#stage').scrollIntoView();
+    frame();
+    trimmed('Overlay');
+    for (const layout of ['fit', 'natural']) {
+      setDomTextStyle({enabled: true, layout});
+      frame();
+      trimmed(layout);
+    }
+    setDomTextStyle({enabled: false, layout: 'fit'});
+    const tall = new BrowserTextLayer(document, rasterizer, 1280, 720);
+    write(tall, `${'縦'.repeat(24)}短い`, {x: 1200, top: 48});
+    canvas.fill(0);
+    whole(tall, 0, 0);
+    layer.update();
+    const [upright] = spans();
+    assert(beside(upright, 0, 20, true) === upright, 'Long column');
+    assert(beside(upright, 1, 1, true) === upright, 'Short column');
+    assert(beside(upright, 1, 8, true) === canvas.element, 'The blank end of a column is text');
+    // Kana of a proportional font are narrower than they are high.
+    tall.clear();
+    write(tall, `${'り'.repeat(22)}りりり`, {x: 1200, top: 48});
+    for (const layout of ['fit', 'natural']) {
+      setDomTextStyle({enabled: true, layout, family: '"Yu Gothic UI", "MS PGothic"'});
+      canvas.fill(0);
+      whole(tall, 0, 0);
+      layer.update();
+      const [span] = spans();
+      const {length} = span.firstChild.data;
+      for (let i = 0; i < length; i++) {
+        if (span.firstChild.data[i] === '\n') continue;
+        const {left, width, bottom} = characters(span, i, i + 1);
+        const hit = document.elementFromPoint(left + width / 2, bottom - 1);
+        assert(hit === span, `${layout}: character ${i} of a column is cut`);
+      }
+    }
+    setDomTextStyle({enabled: false, layout: 'fit', family: ''});
+    message.clear();
+    write(message, 'これは文章です。あ');
+
+    // The reader's style takes the place of the glyphs, which saves keep.
+    const lit = (pixels) => pixels.some((value, i) => i % 4 !== 3 && value > 40);
+    const drawn = () => lit(canvas.element.getContext('2d').getImageData(340, 572, 300, 40).data);
+    frame();
+    assert(drawn(), 'The canvas shows no text');
+    const native = canvas.thumbnail(142, 80);
+    setDomTextStyle({enabled: true});
+    frame();
+    assert(!drawn(), 'The canvas still shows the text');
+    const styled = canvas.thumbnail(142, 80);
+    assert(lit(styled), 'The picture of a save lost the text');
+    assert(
+      native.every((value, i) => Math.abs(value - styled[i]) < 60),
+      'The picture of a save depends on who shows the text',
+    );
+    assert(getComputedStyle(spans()[0]).color === 'rgb(255, 255, 255)', 'Wrong colour');
+    const page = new BrowserTextLayer(document, rasterizer, 1280, 720);
+    write(page, '日'.repeat(24), {x: 1200, top: 48});
+    canvas.fill(0);
+    whole(page, 0, 0);
+    layer.update();
+    const column = characters(spans()[0], 0, 1),
+      next = characters(spans()[0], 23, 24);
+    near(column.left - stage.left + column.width / 2, 606, 'First column');
+    near(column.left - next.left, 21, 'Columns');
+    near(column.top - stage.top, (48 + 21) / 2, 'Top of a column');
+    write(page, '月', {x: 1116, top: 48});
+    canvas.fill(0);
+    whole(page, 0, 0);
+    layer.update();
+    selection.setBaseAndExtent(spans()[0].firstChild, 0, spans()[1].firstChild, 1);
+    assert(copied() === `${'日'.repeat(24)}\n月`, `Copied columns: ${copied()}`);
+    setDomTextStyle({enabled: false});
+    canvas.fill(0);
+    whole(page, 0, 0);
+    assert(
+      lit(canvas.element.getContext('2d').getImageData(1200, 69, 24, 200).data),
+      'The canvas stays without text',
+    );
+    layer.setEnabled(false);
+    assert(!layer.element.querySelector('[data-game-text]'), 'Text left when turned off');
+    layer.dispose();
+    status.textContent =
+      'PASS: placement, reveal, clicks on buttons only, taps, blank line ends, focus, dialogs, crossfades, wheel, right button, selection, covered text, fades, movies, reader style, pictures of saves, vertical columns, cleanup.';
+  } catch (error) {
+    status.textContent = `FAIL: ${error.message}`;
+    console.error(error);
+  }
+</script>

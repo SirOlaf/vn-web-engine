@@ -132,7 +132,9 @@ test('installation detection recognizes each engine by its archive markers', asy
   const {isBurikoInstallation} = await import('../dist/engines/buriko/installation-markers.js');
   const {isMagesInstallation} = await import('../dist/engines/mages/installation-markers.js');
   const {isRScriptInstallation} = await import('../dist/engines/rscript/installation-markers.js');
+  const {isHimorogiInstallation} = await import('../dist/engines/himorogi/installation-markers.js');
   const candidates = [
+    {id: 'himorogi', recognize: isHimorogiInstallation},
     {id: 'buriko', recognize: isBurikoInstallation},
     {id: 'mages', recognize: isMagesInstallation},
     {id: 'rscript', recognize: isRScriptInstallation},
@@ -158,6 +160,9 @@ test('installation detection recognizes each engine by its archive markers', asy
     ),
     ['rscript'],
   );
+  assert.deepEqual(await detect(file('/plugin/Script.dll', 'MZ'), file('/script.iga', 'IGA0')), [
+    'himorogi',
+  ]);
   // Names alone, wrong versions and short files are not markers.
   assert.deepEqual(
     await detect(

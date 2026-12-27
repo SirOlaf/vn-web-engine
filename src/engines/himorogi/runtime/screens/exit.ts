@@ -1,0 +1,150 @@
+import type {HimorogiImage} from '../host.js';
+import {ANSWERS, drawAnswer, NO} from './confirm.js';
+import {
+  blit,
+  blitWhole,
+  chooseButton,
+  screenPictures,
+  Stage,
+  type Rect,
+  type Screen,
+  type ScreenAction,
+  type ScreenContext,
+} from './screen.js';
+
+const FADE = 800;
+const TITLE = 0,
+  QUIT = 1,
+  CANCEL = 2;
+/** Return to the title, end the game, cancel. */
+const CHOICES: readonly Rect[] = [
+  [468, 317, 690, 349],
+  [468, 381, 690, 413],
+  [738, 381, 827, 413],
+];
+/** Size of the button pictures, which are 46 pixels apart. */
+const CHOICE_WIDTHS = [236, 236, 103] as const;
+
+interface Pictures {
+  readonly base: HimorogiImage;
+  readonly menu: HimorogiImage;
+  readonly title: HimorogiImage;
+  readonly quit: HimorogiImage;
+  readonly parts: HimorogiImage;
+}
+
+type Phase =
+  /** The menu fades in, is used, and fades out towards a question or the game. */
+  | 'open'
+  | 'menu'
+  | 'chosen'
+  | 'cancel'
+  /** The question fades in, is used, and fades out towards the menu or the exit. */
+  | 'ask'
+  | 'question'
+  | 'refused'
+  | 'accepted'
+  | 'quit';
+
+/** Asks whether to return to the title or to end the game (0x10008800). */
+export class ExitScreen implements Screen {
+  readonly name = 'exit';
+  private phase: Phase = 'open';
+  private stage: Stage;
+  /** The button under the pointer, which stays lit while its menu fades out. */
+  private hovered = -1;
+  private choice = -1;
+
+  private constructor(
+    private readonly context: ScreenContext,
+    private readonly pictures: Pictures,
+    /** The first choice returns to the endings instead of the title. */
+    private readonly replaying: boolean,
+  ) {
+    this.stage = new Stage(context, FADE);
+  }
+
+  static async load(context: ScreenContext, replaying: boolean): Promise<ExitScreen> {
+    const [base, menu, title, quit, parts] = await screenPictures(
+      context.host,
+      'exit_base.png',
+      replaying ? 'exit_04_base.png' : 'exit_01_base.png',
+      replaying ? 'exit_05_base.png' : 'exit_03_base.png',
+      'exit_02_base.png',
+      replaying ? 'exit_p01.png' : 'exit_p.png',
+    );
+    return new ExitScreen(context, {base, menu, title, quit, parts}, replaying);
+  }
+
+  private enter(phase: Phase, duration = FADE, hurry = true): null {
+    this.phase = phase;
+    this.stage = new Stage(this.context, duration, hurry);
+    return null;
+  }
+
+  update(now: number): ScreenAction | null {
+    if (this.phase === 'menu') {
+      const {hovered, chosen} = chooseButton(this.context, CHOICES, CANCEL);
+      this.hovered = hovered;
+      if (!chosen) return null;
+      this.choice = hovered;
+      return this.enter(hovered === CANCEL ? 'cancel' : 'chosen');
+    }
+    if (this.phase === 'question') {
+      const {hovered, chosen} = chooseButton(this.context, ANSWERS, NO);
+      this.hovered = hovered;
+      if (!chosen) return null;
+      if (hovered === NO) return this.enter('refused');
+      return this.choice === QUIT ? this.enter('quit', 2000, false) : this.enter('accepted');
+    }
+    if (!this.stage.update(now)) return null;
+    switch (this.phase) {
+      case 'open':
+        this.phase = 'menu';
+        return null;
+      case 'chosen':
+        this.hovered = -1;
+        return this.enter('ask');
+      case 'ask':
+        this.phase = 'question';
+        return null;
+      case 'refused':
+        this.hovered = -1;
+        return this.enter('open');
+      case 'cancel':
+        return {kind: 'close'};
+      case 'accepted':
+        if (this.replaying) return {kind: 'endings'};
+        return {kind: 'title', opening: true, duration: 1000};
+      default:
+        return {kind: 'quit'};
+    }
+  }
+
+  draw(): void {
+    const {context, phase, pictures} = this;
+    const {alpha} = this.stage;
+    const asking = ['ask', 'question', 'refused', 'accepted', 'quit'].includes(phase);
+    const reopening = phase === 'open' && this.choice >= 0;
+    const base = phase === 'cancel' ? 255 - alpha : phase === 'open' && !reopening ? alpha : 255;
+    blitWhole(context, pictures.base, 0, 0, base);
+    const fadesOut = ['chosen', 'cancel', 'refused', 'accepted'].includes(phase);
+    const fadesIn = phase === 'open' || phase === 'ask';
+    const panel = fadesOut ? 255 - alpha : fadesIn ? alpha : 255;
+    const question = this.choice === TITLE ? pictures.title : pictures.quit;
+    if (phase !== 'quit') {
+      blitWhole(context, asking ? question : pictures.menu, 380, 260, panel);
+      if (this.hovered >= 0 && !fadesIn) this.drawButton(asking, fadesOut, panel);
+    }
+    if (phase === 'accepted' || phase === 'quit') context.host.canvas.fill(0, alpha);
+  }
+
+  private drawButton(asking: boolean, pressed: boolean, alpha: number): void {
+    const {context, hovered, pictures} = this;
+    const {parts} = pictures;
+    if (asking) return drawAnswer(context, parts, hovered, pressed ? 85 : 0, 138, alpha);
+    const [x, y] = CHOICES[hovered]!;
+    const width = CHOICE_WIDTHS[hovered]!;
+    blit(context, parts, [x - 7, y - 7], width, 46, pressed ? width : 0, 46 * hovered, alpha);
+  }
+}

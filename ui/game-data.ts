@@ -261,6 +261,14 @@ export async function knownGames(player: PlayerId): Promise<KnownGame[]> {
           ),
         );
     }
+    case 'himorogi': {
+      const {HIMOROGI_GAMES} = await import('./player/himorogi-library.js');
+      return HIMOROGI_GAMES.filter((game) => holds(game.namespace)).map((game) =>
+        flatGame(game.namespace.join('/'), game.title, game.namespace, 'C:\\SAVE', (name) =>
+          name.toUpperCase(),
+        ),
+      );
+    }
     case 'chaos-head-noah': {
       const namespace = ['chaos-head-noah-gog', 'default'];
       if (!holds(namespace)) return [];

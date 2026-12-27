@@ -4,7 +4,7 @@ import {BrowserWindowsTouchHost} from '../../../platform/windows-touch.js';
 import {decodePng, type DecodedPng} from '../../../formats/png/decode.js';
 import type {TriangleImage} from '../../../graphics/triangle-draw.js';
 import {decodeArtemisPsd} from '../../../formats/artemis/psd.js';
-import {objectFitPlacement} from '../../../graphics/object-fit.js';
+import {canvasPoint} from '../../../graphics/object-fit.js';
 import {decodeImageOffThread} from '../../../graphics/image-decode-offload.js';
 import {decodeOpaqueJpeg} from '../../../graphics/browser-jpeg.js';
 import {WebGLDrawTarget} from '../../../graphics/webgl-draw.js';
@@ -705,17 +705,6 @@ export class ArtemisBrowserPlayer {
     if (!layers || !runtime?.acceptsInput) return;
     this.hovered = layers.firstEventLayer(hits, HOVER_EVENTS, true);
   }
-  private point(event: MouseEvent): {x: number; y: number} {
-    const {canvas} = this;
-    const rect = canvas.getBoundingClientRect();
-    const fit = objectFitPlacement(canvas, rect, canvas.width, canvas.height);
-    const scaleX = fit.scaleX || 1,
-      scaleY = fit.scaleY || 1;
-    return {
-      x: Math.floor((event.clientX - rect.left - fit.offsetX) / scaleX),
-      y: Math.floor((event.clientY - rect.top - fit.offsetY) / scaleY),
-    };
-  }
   /** The pointer the game sees: (-1,-1) while the window is not the foreground window
    * (0x140178c50). */
   private gamePointer(): {x: number; y: number} {
@@ -732,7 +721,7 @@ export class ArtemisBrowserPlayer {
       'pointermove',
       (event) => {
         if (!game(event) && !onText(event)) return;
-        this.pointer = this.point(event);
+        this.pointer = canvasPoint(this.canvas, event);
         this.pointerInside = true;
       },
       {signal},
@@ -756,7 +745,7 @@ export class ArtemisBrowserPlayer {
           return;
         }
         if (!game(event)) return;
-        this.pointer = this.point(event);
+        this.pointer = canvasPoint(this.canvas, event);
         this.pointerInside = true;
         canvas.focus({preventScroll: true});
         const key = VK_BUTTONS[event.button as 0 | 1 | 2];
@@ -850,7 +839,7 @@ export class ArtemisBrowserPlayer {
   /** A press and release of mouse button `key` (1 or 2) at the event point, sampled by the
    * next frame. */
   private click(key: 1 | 2, event: MouseEvent): void {
-    this.pointer = this.point(event);
+    this.pointer = canvasPoint(this.canvas, event);
     this.pointerInside = true;
     this.keys.press(key);
     this.keys.release(key);

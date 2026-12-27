@@ -67,8 +67,11 @@ export class BrowserAudioTransport implements AudioTransport {
         loopRange.start >= loopRange.end)
     )
       throw new Error('Invalid audio loop');
+    // The voice outlives the clip: its functions must not refer to `clip`, or the decoded
+    // samples stay in memory beside their copy in the audio buffer.
+    const channelCount = clip.channels.length;
     const context = this.context,
-      buffer = context.createBuffer(clip.channels.length, sampleCount, sampleRate),
+      buffer = context.createBuffer(channelCount, sampleCount, sampleRate),
       gain = context.createGain();
     clip.channels.forEach((c, i) => buffer.copyToChannel(c as Float32Array<ArrayBuffer>, i));
     gain.gain.value = 0;
@@ -157,20 +160,20 @@ export class BrowserAudioTransport implements AudioTransport {
           throw Error('Invalid stereo attenuation');
         if (disposed) return;
         if (
-          clip.channels.length > 2 ||
+          channelCount > 2 ||
           typeof context.createChannelSplitter !== 'function' ||
           typeof context.createChannelMerger !== 'function'
         )
           throw Error('Stereo balance requires a mono/stereo audio graph');
         if (!leftBalance) {
-          splitter = context.createChannelSplitter(clip.channels.length);
+          splitter = context.createChannelSplitter(channelCount);
           merger = context.createChannelMerger(2);
           leftBalance = context.createGain();
           rightBalance = context.createGain();
           gain.disconnect();
           gain.connect(splitter);
           splitter.connect(leftBalance, 0);
-          splitter.connect(rightBalance, clip.channels.length === 1 ? 0 : 1);
+          splitter.connect(rightBalance, channelCount === 1 ? 0 : 1);
           leftBalance.connect(merger, 0, 0);
           rightBalance.connect(merger, 0, 1);
           merger.connect(context.destination);

@@ -1,16 +1,8 @@
 import {decodeCp932, isCp932LeadByte} from '../../../text/cp932.js';
 import {compositeOver} from '../graphics/blend.js';
 import {createSurface, type RScriptRect, type RScriptSurface} from '../graphics/pixels.js';
+import type {GlyphCoverage} from '../../../text/browser-gdi-glyphs.js';
 import {RScriptContainer, RScriptSprite, type BakedGlyph} from '../graphics/sprite.js';
-
-/** Rasterized glyph coverage in GetGlyphOutline GGO_GRAY8 levels (0..64). */
-export interface GlyphCoverage {
-  readonly width: number;
-  readonly height: number;
-  readonly levels: Uint8Array;
-  /** Rows above the baseline (the font's tmAscent); the whole cell when omitted. */
-  readonly ascent?: number;
-}
 
 /** Faces of a new font table (0x456D40); the game adds the configured font as face 2. */
 export const DEFAULT_FACES: readonly string[] = ['ＭＳ ゴシック', 'ＭＳ 明朝'];

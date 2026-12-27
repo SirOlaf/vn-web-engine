@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8" /><title>Platform storage tests</title>
 <h1>Platform storage tests</h1>
-<button id="run">Run storage tests</button><button id="reload">Write reload fixture</button
-><button id="check">Check reload fixture</button>
+<button id="run">Run storage tests</button><button id="put">Run single-record tests</button
+><button id="reload">Write reload fixture</button><button id="check">Check reload fixture</button>
 <pre id="result" role="status">Ready</pre>
 <script type="module">
   import {IndexedDbStore} from '../../dist/platform/store.js';
@@ -27,6 +27,136 @@
       r.onerror = () => reject(r.error);
       r.onblocked = () => reject(new Error('cleanup blocked'));
     });
+  }
+  /** `put`, `get` and `keys` against the caches of two stores, other writers and other tabs. */
+  bind('#put', async () => {
+    const ns = ['platform-put', crypto.randomUUID()];
+    const store = await IndexedDbStore.open(ns),
+      other = await IndexedDbStore.open(ns);
+    try {
+      await putContract(ns, store, other);
+    } finally {
+      store.close();
+      other.close();
+      await remove(ns);
+    }
+  });
+  async function putContract(ns, store, other) {
+    // Reading one record agrees with reading them all, whether or not the store has a cache.
+    const value = async (from, key) => {
+      const alone = await from.get(key),
+        names = (await from.keys()).sort();
+      const records = await from.snapshot();
+      equal([...(alone ?? [])], [...(records.get(key) ?? [])], `get agrees on ${key}`);
+      equal(names, [...records.keys()].sort(), 'keys agree');
+      equal([...((await from.get(key)) ?? [])], [...(alone ?? [])], `the cache agrees on ${key}`);
+      return [...(alone ?? [])];
+    };
+    equal([await store.get('missing'), await store.keys()], [null, []], 'an empty store');
+    await store.update((records) => {
+      records.set('kept', Uint8Array.of(1));
+      records.set('put', Uint8Array.of(1));
+    });
+    // Both stores have a cache now.
+    const before = await store.snapshot();
+    await other.snapshot();
+    const bytes = Uint8Array.of(9, 2, 3, 9);
+    const pending = store.put('put', bytes.subarray(1, 3));
+    bytes.fill(7);
+    await pending;
+    for (const from of [store, other]) {
+      equal(await value(from, 'put'), [2, 3], 'a put copies its bytes and reaches every store');
+      equal(await value(from, 'kept'), [1], 'a put keeps the other records');
+    }
+    equal([...before.get('put')], [1], 'earlier snapshots keep their values');
+    // Writers that overlap, through both stores and both kinds of write.
+    await Promise.all([
+      store.put('a', Uint8Array.of(1)),
+      other.put('b', Uint8Array.of(2)),
+      store.update((records) => {
+        records.set('sum', Uint8Array.of(records.get('a')[0] + records.get('b')[0]));
+      }),
+      other.put('a', Uint8Array.of(4)),
+      store.put('c', Uint8Array.of(5)),
+      store.snapshot(),
+      other.put('put', new Uint8Array()),
+    ]);
+    for (const from of [store, other])
+      for (const [key, expected] of [
+        ['a', [4]],
+        ['b', [2]],
+        ['c', [5]],
+        ['sum', [3]],
+        ['put', []],
+        ['kept', [1]],
+      ])
+        equal(await value(from, key), expected, `overlapping writes agree on ${key}`);
+    // A failed put leaves the database and the caches as they were.
+    const {commit} = IDBTransaction.prototype;
+    IDBTransaction.prototype.commit = function () {
+      this.abort();
+    };
+    try {
+      await rejects(() => store.put('a', Uint8Array.of(99)), /abort/i);
+    } finally {
+      IDBTransaction.prototype.commit = commit;
+    }
+    for (const from of [store, other]) equal(await value(from, 'a'), [4]);
+    // Other tabs learn of it.
+    await announced(ns, () => store.put('a', Uint8Array.of(6)));
+    const last = await IndexedDbStore.open(ns);
+    await announced(ns, () => {
+      const written = last.put('last', Uint8Array.of(8));
+      last.close();
+      return written;
+    });
+    await rejects(() => last.put('last', Uint8Array.of(9)), /closed/);
+    await rejects(() => last.get('last'), /closed/);
+    await rejects(() => last.keys(), /closed/);
+    equal(await value(store, 'last'), [8], 'a write outlives its store');
+    equal(await leave(ns), [7], 'a write outlives its page');
+  }
+  /** What a page stored that wrote while the browser went on to another one. */
+  async function leave(ns) {
+    const frame = document.createElement('iframe');
+    const ready = new Promise((resolve) => addEventListener('message', resolve, {once: true}));
+    frame.srcdoc = `<script type="module">
+      import {IndexedDbStore} from '${new URL('../../dist/platform/store.js', location)}';
+      const store = await IndexedDbStore.open(${JSON.stringify(ns)});
+      addEventListener('pagehide', () => {
+        store.put('left', Uint8Array.of(7));
+        store.close();
+      });
+      parent.postMessage('ready', '*');
+    <\/script>`;
+    document.body.append(frame);
+    await ready;
+    const left = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+    frame.src = 'about:blank';
+    frame.removeAttribute('srcdoc');
+    await left;
+    frame.remove();
+    const store = await IndexedDbStore.open(ns);
+    try {
+      return [...((await store.get('left')) ?? [])];
+    } finally {
+      store.close();
+    }
+  }
+  /** Runs a write; it has to settle, and the channel other tabs listen on has to report it. */
+  async function announced(ns, write) {
+    const channel = new BroadcastChannel(`vn-runtime-store:vn-runtime:${JSON.stringify(ns)}`);
+    let timer;
+    try {
+      const told = new Promise((resolve) => (channel.onmessage = resolve));
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('A write did not settle or was not told')), 2000);
+      });
+      await Promise.race([Promise.all([write(), told]), late]);
+    } finally {
+      clearTimeout(timer);
+      channel.close();
+    }
   }
   bind('#run', async () => {
     const ns = ['platform-contract', crypto.randomUUID()];
@@ -71,7 +201,6 @@
       retainedRecords.get('tail')[0] = 111;
       const before = await other.snapshot();
       equal(before.get('tail')[0], 0, 'callback-held views remain isolated');
-      before.get('tail')[0] = 222;
       // Existing databases can contain views with a nonzero byte offset.
       const raw = await new Promise((resolve, reject) => {
         const request = indexedDB.open(`vn-runtime:${JSON.stringify(ns)}`);
@@ -101,7 +230,7 @@
         records.set('empty', new Uint8Array());
       });
       const after = await other.snapshot();
-      equal(after.get('tail')[0], 0, 'snapshot-held views remain isolated');
+      equal(before.get('tail')[4], (4 * 37) & 255, 'earlier snapshots keep their values');
       equal(after.get('tail')[4], ((4 * 37) & 255) ^ 255);
       equal(after.get('tail')[512], ((512 * 37) & 255) ^ 255);
       equal(
@@ -121,6 +250,14 @@
       equal((await other.snapshot()).get('tail')[0], 0, 'invalid callback return aborts');
       store.close();
       await rejects(() => store.snapshot(), /closed/);
+      const last = await IndexedDbStore.open(ns);
+      await other.snapshot();
+      await announced(ns, () => {
+        const written = last.update((records) => void records.set('last', Uint8Array.of(8)));
+        last.close();
+        return written;
+      });
+      equal([...(await other.snapshot()).get('last')], [8], 'a write outlives its store');
       const reopened = await IndexedDbStore.open(ns);
       try {
         equal([...(await reopened.snapshot()).get('shared')], [20]);

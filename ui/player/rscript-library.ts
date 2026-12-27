@@ -30,41 +30,6 @@ export function isRScriptSaveName(game: RScriptActiveGame, name: string): boolea
   return upper.startsWith(prefix) && /^(\.DAT|\d{2}\.(DAT|WCG))$/.test(upper.slice(prefix.length));
 }
 
-async function withSaves<T>(
-  game: RScriptActiveGame,
-  work: (store: IndexedDbStore) => Promise<T>,
-): Promise<T> {
-  const store = await IndexedDbStore.open(game.namespace);
-  try {
-    return await work(store);
-  } finally {
-    store.close();
-  }
-}
-export function listRScriptSaves(game: RScriptActiveGame): Promise<string[]> {
-  return withSaves(game, async (store) => [...(await store.snapshot()).keys()].sort());
-}
-export function readRScriptSave(game: RScriptActiveGame, name: string): Promise<Uint8Array> {
-  return withSaves(game, async (store) => {
-    const bytes = (await store.snapshot()).get(name.toUpperCase());
-    if (!bytes) throw new Error('This file has not been saved yet.');
-    return bytes;
-  });
-}
-export function writeRScriptSave(
-  game: RScriptActiveGame,
-  name: string,
-  bytes: Uint8Array,
-): Promise<void> {
-  if (!isRScriptSaveName(game, name))
-    throw new Error(
-      `Choose ${game.savePrefix}.dat, a numbered save such as ${game.savePrefix}01.dat or its ${game.savePrefix}01.wcg thumbnail.`,
-    );
-  return withSaves(game, (store) =>
-    store.update((records) => void records.set(name.toUpperCase(), bytes.slice())),
-  );
-}
-
 const LIBRARY = ['library', 'rscript'];
 
 function validGame(value: unknown): value is RScriptActiveGame {
