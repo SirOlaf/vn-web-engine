@@ -8,8 +8,7 @@ python3 -m http.server 8001 --bind 127.0.0.1
 ```
 
 Open `/tests/browser/platform.html` on that server. Click **Run storage tests**
-and expect PASS. Click **Run single-record tests** for the `get`, `keys`
-and `put` of `IndexedDbStore` and expect PASS. Click **Write reload fixture**, reload the page, then click
+and expect PASS. Click **Run single-record tests** to verify `IndexedDbStore.get`, `keys`, and `put`, and expect PASS. Click **Write reload fixture**, reload the page, then click
 **Check reload fixture** and expect PASS. Tests use isolated database namespaces
 and delete their own fixtures; they do not touch game/profile user data.
 
@@ -37,10 +36,10 @@ transparent overlays, larger natural text and horizontal text. After building,
 open `/tests/browser/rscript-dom-text.html` on the development server above and
 expect PASS. No game installation is needed.
 
-`himorogi-dom-text.html` checks the selectable text of Himorogi on its own canvas and text layers, with
-generated text: placement, reveal, what covers text, input over it and beside short lines,
-the reader's style and vertical columns.
-Open `/tests/browser/himorogi-dom-text.html` on the same server and expect PASS.
+`himorogi-dom-text.html` checks Himorogi's selectable text on its canvas and text layers using
+generated text: glyph placement, reveal, occlusion by overlying graphics, input handling over text
+and past the end of short lines, custom reader styles, and vertical columns. Open
+`/tests/browser/himorogi-dom-text.html` on the same server and expect PASS.
 
 `draw-list.html` exercises the reusable Canvas sprite backend: seven pixel checks for RGB modulation, opacity, source cropping, invalidation and clearing. Copy it to `dist/draw-list-test.html` and open that page through the existing development server.
 

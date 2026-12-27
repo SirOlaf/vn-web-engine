@@ -109,7 +109,7 @@ select it by:
 | `.game-text-overlay`                                    | BGI: glyphs drawn in a window layer, not the window's text                               |
 | `.game-text-marker`                                     | BGI: end-of-dialogue controls, such as the wait marker                                   |
 | `.game-text-body`, `.game-text-name`, `.game-text-ruby` | NOAH: layout role                                                                        |
-| `.game-text-button`                                     | Himorogi: a choice or a save slot, where a click still reaches the game                  |
+| `.game-text-button`                                     | Himorogi: interactive choice or save-slot text that still forwards clicks to the game    |
 | `.game-text-source-<kind>`                              | NOAH: drawing source (`scene`, `backlog`, `dialog`, `tips-description`, `save-label`, …) |
 | `[data-font-size="N"]`                                  | native font size in pixels                                                               |
 
@@ -135,16 +135,16 @@ left to the user.
 
 ## codeX RScript
 
-`src/text/dom-text-overlay.ts` holds what a player with an overlay needs beside the slots: the
-placement over the canvas, updates that leave unchanged text alone, columns of vertical text, the
-reader's style, the wheel and the right button over the text, and giving the focus back to the canvas
-when text that had it is gone. RScript and Himorogi use it.
+`src/text/dom-text-overlay.ts` provides the shared overlay machinery used by both RScript and
+Himorogi alongside `DomGlyphSlots`: positioning over the canvas, incremental updates that preserve
+unchanged text, vertical text columns, reader styles, forwarding mouse-wheel and right-click input
+over text, and returning focus to the canvas when focused text disappears.
 
 RScript text objects keep the decoded characters, colours and faces of their
 glyphs, so the RScript player needs no raster tracking. Without a custom style the
 canvas keeps drawing the native glyphs; DOM mode places transparent text over every
 visible text object (message boxes and the backlog pages they show, choices and
-screen text), one text node per run of a style, so selections line up with the native
+screen text), one text node per styled run, so selections line up with the native
 layout, in the font of each glyph's face. Ruby is not exposed there, so dictionary
 lookups see the base text.
 
@@ -166,29 +166,34 @@ those the script wrote.
 
 Shift is left to dictionary extensions in DOM mode instead of hiding the message
 window, and Control does not start skipping while text is selected, so it can be
-used to copy. A press on the canvas ends the selection, and so does other text in the
-place of what is selected. The mouse wheel and the right button over the text still reach the
+used to copy. Clicking the canvas clears the selection, as does replacing the selected
+text with new text. The mouse wheel and the right button over the text still reach the
 game; the right button opens the browser menu while text is selected.
 
 ## Himorogi
 
-The engine writes its text on layers, which keep the characters. The canvas knows the layers that a
-frame shows and what is drawn over them, so DOM mode needs nothing from the scenario or the screens
-(`src/engines/himorogi/browser/`). It covers messages, names, choices, the backlog and the previews of the
-save slots. Lines that a scene shows as pictures have no characters.
+The Himorogi engine renders text onto dedicated text layers that retain the original characters.
+Because the canvas tracks which text layers appear in each frame and what graphics are drawn over
+them, DOM mode operates independently of the scenario and UI screens
+(`src/engines/himorogi/browser/`). It covers dialogue messages, speaker names, choices, the
+backlog, and save-slot previews. Text baked into scene images has no character data to expose.
 
-- A layer can hold several paragraphs. The lines of a message belong together until the script breaks one.
-  Copying therefore joins the lines of a message, but puts two messages of a vertical page on lines of their
-  own, and a name on another one than what is said.
-- A character keeps the share of its opacity that what covers it leaves, read from the pixels of the pictures
-  above. Text below a page or a movie is gone. Text that a dialog covers or dims cannot be selected, so that the
-  dialog gets every click.
-- A crossfade leaves text alone that is the same before and after it.
-- A click on text does nothing, except on a choice or a save slot (`game-text-button`), where it goes to the game
-  unless it selected something. The pointer over the text still lights up a choice. A press on the canvas that ends
-  over text is not such a click.
-- The blank space after a line that is shorter than the longest of its paragraph belongs to the game: a click there
-  continues, and a selection cannot begin there, but one that began on text can pass over it. The same goes for the
-  space below a short column. With **Additional CSS**, which can move lines, it belongs to the text.
-- With a custom style, the canvas draws no text layers. The pictures in saves keep the text.
-- Control does not skip while text is selected.
+- A single text layer can contain multiple paragraphs. Lines within one message stay grouped until
+  an explicit script line break, so copying joins wrapped lines of a message while placing separate
+  messages on a vertical page—and speaker names vs. dialogue—on their own lines.
+- Each character's effective opacity reflects any graphics drawn above it, sampled from the
+  overlying image pixels. Text hidden beneath a full-screen page or movie is omitted, and text
+  covered or dimmed by a dialog becomes non-selectable so the dialog receives all clicks.
+- During a crossfade, text that remains identical before and after the transition is left untouched.
+- Clicking text does not advance the game, except on choices and save slots (`.game-text-button`),
+  which still forward clicks to the game unless the interaction created or changed a text
+  selection. Hovering over choice text still highlights the choice. A pointer press that started on
+  the canvas and ended over text does not trigger a button click.
+- Trailing blank space after a line shorter than its paragraph's widest line belongs to the game:
+  clicking there advances the game, and a selection cannot start there, though an existing drag
+  selection can pass through it. The same rule applies below short vertical columns. When
+  **Additional CSS** is active (which may reposition lines), that trailing space belongs to the
+  text element instead.
+- When a custom reader style is enabled, the canvas skips drawing text layers. Save thumbnails still
+  include the rendered text.
+- Holding Control does not start skipping while text is selected.
